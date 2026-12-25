@@ -1,0 +1,56 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Owner panel</title><link rel="stylesheet" href="style.css">
+<header><h1>Owner panel</h1></header><main><div id="err" class="err" role="alert"></div>
+<section id="login"><h2>Owner password</h2><input id="pw" type="password"><button id="go" class="pri">Sign in</button></section>
+<div id="panel" hidden><div class="row" id="nav"></div><br><div id="view"></div></div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script>
+const $=i=>document.getElementById(i);let pass='',D,tab='Orders',q='',frame;
+const el=(t,text,p,c)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(c)e.className=c;p&&p.append(e);return e};
+const btn=(t,p,f,c)=>{const b=el('button',t,p,c);b.onclick=f;return b};
+async function api(u,body){const r=await fetch('/api/admin'+u,{method:body?'POST':'GET',headers:{'x-pass':pass,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'Network problem.');return j}
+const load=async()=>{D=await api('/data');draw()};
+const act=async f=>{$('err').textContent='';try{await f();await load()}catch(x){$('err').textContent=x.message}};
+// Builds one PDF holding every copy, then opens the print window.
+async function print(i){
+ const {url}=await api('/file/'+i.id),bytes=await(await fetch(url)).arrayBuffer(),{PDFDocument}=PDFLib,out=await PDFDocument.create();
+ if(i.type==='image/jpeg'){const im=await out.embedJpg(bytes),size=i.land?[842,595]:[595,842],k=Math.min((size[0]-36)/im.width,(size[1]-36)/im.height);
+  for(let c=0;c<i.copies;c++){out.addPage(size).drawImage(im,{x:(size[0]-im.width*k)/2,y:(size[1]-im.height*k)/2,width:im.width*k,height:im.height*k});if(i.duplex&&c<i.copies-1)out.addPage(size)}}
+ else{const src=await PDFDocument.load(bytes);for(let c=0;c<i.copies;c++){(await out.copyPages(src,src.getPageIndices())).forEach(p=>out.addPage(p));if(i.duplex&&src.getPageCount()%2&&c<i.copies-1)out.addPage()}}
+ frame?.remove();frame=el('iframe',null,document.body);frame.style.cssText='position:fixed;width:1px;height:1px;opacity:0';
+ frame.onload=()=>setTimeout(()=>{frame.contentWindow.focus();frame.contentWindow.print()},300);
+ frame.src=URL.createObjectURL(new Blob([await out.save()],{type:'application/pdf'}));
+}
+function orders(v){
+ const s=el('input',null,v);s.placeholder='Search name, mobile or order number';s.value=q;const L=el('div',null,v);
+ const show=()=>{L.textContent='';const rows=D.orders.filter(o=>(o.name+' '+o.phone+' #'+o.no).toLowerCase().includes(q.toLowerCase())).sort((a,b)=>closed(a)-closed(b));
+  if(!rows.length)el('section','No orders found.',L);
+  rows.slice(0,100).forEach(o=>{const c=el('section',null,L),done=['Delivered','Cancelled'].includes(o.status);el('h2',`#${o.no} ${o.name}, ${o.phone}`,c);
+   el('div',`${new Date(o.at).toLocaleString('en-IN')}. ₹${o.total}. ${o.paid?'Payment received':o.utr?'Proof sent, check UPI ref '+o.utr:'Not paid'}`,c,o.paid?'':'err');
+   o.items.forEach(i=>{const r=el('div',null,c,'row');el('div',`${i.name}: ${i.pages} pages, ${i.copies} copies. Set ${i.color?'COLOUR':'B & W'}, ${i.duplex?'BOTH SIDES':'ONE SIDE'}, ${i.land?'landscape':'portrait'}, binding: ${i.bind}`,r);
+    if(!done){const b=btn('Print',r,async()=>{b.disabled=true;$('err').textContent='';try{await print(i)}catch(x){$('err').textContent=x.message}b.disabled=false},'pri')}});
+   const r=el('div',null,c,'row');el('b','Status: '+o.status,r);
+   if(!done)['Printing','Ready','Delivered','Cancelled'].forEach(t=>btn(t,r,()=>{if(t==='Delivered'||t==='Cancelled'){const y=btn('Confirm '+t+' (deletes files)',r,()=>act(()=>api('/order/'+o.no,{status:t})),'on');setTimeout(()=>y.remove(),4000)}else act(()=>api('/order/'+o.no,{status:t}))},o.status===t?'on':''));
+   btn(o.paid?'Undo payment':'Mark received',r,()=>act(()=>api('/order/'+o.no,{paid:!o.paid})),o.paid?'':'pri')})};
+ s.oninput=()=>{q=s.value;show()};show();
+}
+const closed=o=>['Delivered','Cancelled'].includes(o.status)&&(o.paid||o.status==='Cancelled')?1:0;
+function business(v){
+ const add=(a,f)=>a.reduce((n,x)=>n+Number(f(x)),0),now=new Date(),inMonth=(t,b)=>{const d=new Date(t),m=new Date(now.getFullYear(),now.getMonth()-b,1);return d.getMonth()===m.getMonth()&&d.getFullYear()===m.getFullYear()};
+ const live=D.orders.filter(o=>o.status!=='Cancelled'),paid=live.filter(o=>o.paid),inc=add(paid.filter(o=>inMonth(o.paid_at,0)),o=>o.total),last=add(paid.filter(o=>inMonth(o.paid_at,1)),o=>o.total),exp=add(D.expenses.filter(e=>inMonth(e.at,0)),e=>e.amount);
+ const g=el('div',null,v,'stats');[['Received this month','₹'+inc],['Last month','₹'+last],['Growth',last?Math.round((inc-last)/last*100)+'%':'No data yet'],['Expenses','₹'+exp],['Profit','₹'+Math.round((inc-exp)*100)/100],['Unpaid dues','₹'+add(live.filter(o=>!o.paid),o=>o.total)],['Budget left',D.s.budget?'₹'+Math.round((D.s.budget-exp)*100)/100:'Not set'],['Orders this month',live.filter(o=>inMonth(o.at,0)).length]].forEach(([a,b])=>{const s=el('section',null,g);el('small',a,s);el('div',b,s,'big')});
+ const c=el('section',null,v);el('h2','Money received, last 7 days',c);const days=[...Array(7)].map((_,n)=>{const d=new Date();d.setDate(d.getDate()-6+n);return[d,add(paid.filter(o=>new Date(o.paid_at).toDateString()===d.toDateString()),o=>o.total)]}),max=Math.max(1,...days.map(d=>d[1])),ch=el('div',null,c,'chart');
+ days.forEach(([d,n])=>{const b=el('div',null,ch);el('span','₹'+n,b);el('i',null,b).style.height=n/max*100+'px';el('span',d.toLocaleDateString('en-IN',{weekday:'short'}),b)});
+ const t=el('section',null,v),who={};el('h2','Top customers',t);live.forEach(o=>{const w=who[o.phone]||={name:o.name,n:0,t:0};w.n++;w.t+=Number(o.total)});Object.entries(who).sort((a,b)=>b[1].t-a[1].t).slice(0,5).forEach(([p,w])=>el('div',`${w.name} (${p}): ${w.n} order${w.n===1?'':'s'}, ₹${w.t}`,t));
+ const e=el('section',null,v);el('h2','Add expense',e);const n=el('input',null,e),a=el('input',null,e);n.placeholder='Paper, ink, rent';a.type='number';a.placeholder='Amount ₹';btn('Add expense',e,()=>act(()=>api('/expense',{note:n.value,amount:Number(a.value)})),'pri');
+ D.expenses.slice(0,10).forEach(x=>el('div',`${new Date(x.at).toLocaleDateString('en-IN')}: ${x.note}, ₹${x.amount}`,e));
+}
+function setup(v){
+ const s=el('section',null,v),inp={};el('h2','Shop and prices',s);
+ for(const [k,t] of Object.entries({shop:'Shop name',upi:'UPI ID',bwS:'B & W one side, per page',bwD:'B & W both sides, per sheet',coS:'Colour one side, per page',coD:'Colour both sides, per sheet',staple:'Staple per copy',spiral:'Spiral per copy',budget:'Monthly budget'})){const l=el('label',t,s);inp[k]=el('input',null,l);if(k!=='shop'&&k!=='upi')inp[k].type='number';inp[k].value=D.s[k]}
+ btn('Save',s,()=>act(()=>api('/settings',Object.fromEntries(Object.entries(inp).map(([k,n])=>[k,n.type==='number'?(n.value===''?-1:Number(n.value)):n.value])))),'pri');
+ const c=el('section',null,v);el('h2','Counter QR code',c);const im=el('img',null,c);im.src=D.qr;im.width=260;el('p',D.url,c);
+}
+function draw(){const n=$('nav');n.textContent='';['Orders','Business','Settings'].forEach(t=>btn(t,n,()=>{tab=t;draw()},t===tab?'pri':''));const v=$('view');v.textContent='';({Orders:orders,Business:business,Settings:setup})[tab](v)}
+$('go').onclick=async()=>{pass=$('pw').value;$('err').textContent='';try{await load();$('login').hidden=true;$('panel').hidden=false;setInterval(()=>{if(tab==='Orders'&&document.activeElement.tagName!=='INPUT')load().catch(x=>$('err').textContent=x.message)},15000)}catch(x){$('err').textContent=x.message}};
+$('pw').onkeydown=e=>e.key==='Enter'&&$('go').click();
+</script>

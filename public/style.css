@@ -1,0 +1,15 @@
+@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&display=swap');
+:root{--ink:#171a3a;--main:#4338ca;--soft:#eeedfc;--hot:#c2255c;--bg:#f5f5fb;--line:#dcdcec}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Sora,system-ui,sans-serif;padding-bottom:110px}
+header{background:var(--ink);color:#fff;padding:28px 18px 34px;border-radius:0 0 28px 28px;text-align:center}h1{margin:0;font-size:2rem;font-weight:800}
+main{max-width:720px;margin:auto;padding:14px}section{background:#fff;border-radius:18px;padding:18px;margin-bottom:14px}h2{font-size:1.1rem;margin:0 0 8px}small{color:#5b5e7d}
+button,input,.btn{font:inherit;border-radius:12px;border:1.5px solid var(--line);padding:11px 14px;background:#fff;color:var(--ink);max-width:100%}
+input{width:100%;margin-top:8px}button,.btn{cursor:pointer;font-weight:600;text-decoration:none;display:inline-block}.pri{background:var(--main);color:#fff;border-color:var(--main)}button:disabled{opacity:.45}
+.on{border-color:var(--main);background:var(--soft)}.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 14px}.tiles.three{grid-template-columns:repeat(3,1fr)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:8px}
+canvas.prev{display:block;max-width:60%;max-height:260px;margin:0 auto 12px;border:1px solid var(--line);box-shadow:0 8px 24px #171a3a22}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:12px}.big{font-size:1.6rem;font-weight:800}
+.sheet{position:fixed;inset:0;background:#171a3a99;display:flex;align-items:flex-end;z-index:9}.sheet section{width:100%;margin:0;border-radius:28px 28px 0 0;text-align:center}
+progress{width:100%;accent-color:var(--main)}.err{color:var(--hot);font-weight:600}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}.stats section{margin:0}
+.chart{display:flex;gap:6px;align-items:flex-end;height:150px}.chart div{flex:1;text-align:center;font-size:11px}.chart i{display:block;background:var(--main);border-radius:6px 6px 0 0}
+[hidden]{display:none!important}:focus-visible{outline:3px solid var(--hot)}

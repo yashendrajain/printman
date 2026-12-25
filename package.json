@@ -1,0 +1,1 @@
+{"name":"printweb","private":true,"engines":{"node":"22.x"},"dependencies":{"@supabase/supabase-js":"^2.45.0","express":"^4.21.0","pdf-lib":"^1.17.1","qrcode":"^1.5.4"}}

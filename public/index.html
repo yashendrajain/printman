@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Print online</title><link rel="stylesheet" href="style.css">
+<header><h1 id="shop">Print shop</h1><div>Upload, choose, pay, collect.</div></header><main id="app"></main><div class="bar" id="bar" hidden></div>
+<div class="sheet" id="load" hidden><section><h2>Checking your files</h2><p id="count"></p><progress></progress><p><small>Files are deleted after your order is collected.</small></p><button id="stop">Cancel upload</button></section></div>
+<input type="file" id="pick" multiple accept="application/pdf,image/*" hidden>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const $=i=>document.getElementById(i);let S,items=[],view='home',ctrl,msg='',who={name:'',phone:''},sending=false,timer;
+const el=(t,text,p,c)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(c)e.className=c;p&&p.append(e);return e};
+const btn=(t,p,f,c)=>{const b=el('button',t,p,c);b.onclick=f;return b};
+async function api(u,body,signal){const r=await fetch('/api'+u,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal}:{signal});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'Network problem. Try again.');return j}
+function cost(i){const one=i.color?S.coS:S.bwS,two=i.color?S.coD:S.bwD,p=i.pages;return Math.round(((i.duplex?Math.floor(p/2)*two+(p%2)*one:p*one)+(S[i.bind]||0))*i.copies*100)/100}
+const total=()=>Math.round(items.reduce((a,i)=>a+cost(i),0)*100)/100;
+async function prepare(f){
+ const c=el('canvas',null,null,'prev');
+ if(f.type==='application/pdf'){const d=await pdfjsLib.getDocument({data:await f.arrayBuffer(),isEvalSupported:false}).promise,pg=await d.getPage(1),v=pg.getViewport({scale:.7});c.width=v.width;c.height=v.height;await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;return{blob:f,c}}
+ const im=await createImageBitmap(f),k=Math.min(1,2500/Math.max(im.width,im.height));c.width=im.width*k;c.height=im.height*k;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
+ return{blob:await new Promise(r=>c.toBlob(r,'image/jpeg',.92)),c};
+}
+$('pick').onchange=async e=>{const list=[...e.target.files].slice(0,10-items.length);e.target.value='';if(!list.length)return;ctrl=new AbortController();$('load').hidden=false;msg='';
+ for(const [n,f] of list.entries()){if(ctrl.signal.aborted)break;$('count').textContent=`${n+1} of ${list.length} files`;
+  try{const {blob,c}=await prepare(f);if(blob.size>25e6)throw Error('File is over 25 MB.');
+   const u=await api('/upload-url',{},ctrl.signal),r=await fetch(u.url,{method:'PUT',headers:{'Content-Type':blob.type},body:blob,signal:ctrl.signal});if(!r.ok)throw Error('Upload failed.');
+   const v=await api('/verify',{id:u.id,name:f.name},ctrl.signal);items.push({...v,name:f.name,c,copies:1,color:false,duplex:false,land:c.width>c.height,bind:'none'})}
+  catch(x){if(!ctrl.signal.aborted)msg=f.name+': '+(x.message||'Could not read this file.')}}
+ $('load').hidden=true;if(items.length)view='edit';draw()};
+$('stop').onclick=()=>ctrl.abort();
+function tiles(p,i,k,opts){const d=el('div',null,p,'tiles'+(opts.length>2?' three':''));opts.forEach(([v,t])=>btn(t,d,()=>{i[k]=v;draw()},i[k]===v?'on':''))}
+function draw(){
+ const a=$('app'),bar=$('bar');a.textContent='';bar.textContent='';bar.hidden=view==='home';
+ if(msg)el('section',msg,a,'err');
+ if(view==='home'){const s=el('section',null,a);el('h2','Documents and photos',s);el('p',`From ₹${S.bwS} per page. PDF or photo, black and white or colour, one or both sides.`,s);btn('Upload files',s,()=>$('pick').click(),'pri');return}
+ const sum=()=>{const d=el('div',null,bar);el('small',items.reduce((n,i)=>n+i.pages*i.copies,0)+' pages total',d);el('div','₹'+total(),d,'big')};
+ if(view==='edit'){
+  btn('Add files',a,()=>$('pick').click());
+  items.forEach(i=>{const s=el('section',null,a);s.append(i.c);el('h2',i.name,s);const r=el('div',null,s,'row');el('div',`Copies (${i.pages} pages)`,r);const q=el('div',null,r);
+   btn('−',q,()=>{i.copies--;draw()}).disabled=i.copies<2;el('b',' '+i.copies+' ',q);btn('+',q,()=>{i.copies++;draw()}).disabled=i.copies>99;
+   el('p','Print colour',s);tiles(s,i,'color',[[true,`Colour ₹${S.coS}/page`],[false,`B & W ₹${S.bwS}/page`]]);
+   el('p','Sides',s);tiles(s,i,'duplex',[[false,'One side'],[true,`Both sides ₹${i.color?S.coD:S.bwD}/sheet`]]);
+   el('p','Orientation',s);tiles(s,i,'land',[[false,'Portrait'],[true,'Landscape']]);
+   el('p','Binding, per copy',s);tiles(s,i,'bind',[['none','None'],['staple',`Staple ₹${S.staple}`],['spiral',`Spiral ₹${S.spiral}`]]);
+   btn('Remove file',s,()=>{items=items.filter(v=>v!==i);if(!items.length)view='home';draw()})});
+  sum();btn('Go to checkout',bar,()=>{view='pay';msg='';draw()},'pri');return}
+ btn('Back',a,()=>{view='edit';draw()});const s=el('section',null,a);el('h2','Checkout',s);
+ items.forEach(i=>{const r=el('div',null,s,'row');el('div',`${i.name}: ${i.pages} pages × ${i.copies}, ${i.color?'colour':'B & W'}, ${i.duplex?'both sides':'one side'}`,r);el('b','₹'+cost(i),r)});
+ const d=el('section',null,a);el('h2','Your details',d);for(const [k,t] of [['name','Name'],['phone','10-digit mobile']]){const n=el('input',null,d);n.placeholder=t;n.value=who[k];n.maxLength=k==='phone'?10:60;n.oninput=()=>who[k]=n.value}
+ sum();btn('Place order',bar,async()=>{sending=true;msg='';draw();try{const {key}=await api('/orders',{...who,total:total(),items:items.map(({c,...i})=>i)});items=[];location.hash=key;view='done';sending=false;return track()}catch(x){msg=x.message}sending=false;draw()},'pri').disabled=sending;
+}
+async function track(){
+ clearTimeout(timer);const k=location.hash.slice(1);
+ try{const o=await api('/track/'+k);if(document.activeElement.id!=='utr'){const a=$('app');a.textContent='';$('bar').hidden=true;const s=el('section',null,a);el('div','Order #'+o.no,s,'big');el('p',`Status: ${o.status}. Total ₹${o.total}.`,s);
+  if(o.paid)el('p','Payment received.',s);else if(o.status!=='Cancelled'){
+   if(S.upi){const l=el('a','Pay ₹'+o.total+' with UPI',s,'btn pri');l.href=`upi://pay?pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${o.total}&cu=INR&tn=Order%20${o.no}`;
+    el('p',o.utr?'Reference sent. The shop is checking it.':'After paying, enter the 12-digit UPI reference number. You can also pay at the counter.',s);const n=el('input',null,s);n.id='utr';n.inputMode='numeric';n.maxLength=12;n.value=o.utr||'';const er=el('p','',s,'err');
+    btn('Send reference',s,async()=>{try{await api(`/track/${k}/utr`,{utr:n.value});n.blur();document.activeElement.blur();track()}catch(x){er.textContent=x.message}})}
+   else el('p','Pay at the counter.',s)}
+  btn('New order',a,()=>{location.href='/'})}}
+ catch(x){$('app').textContent=x.message}
+ timer=setTimeout(track,10000);
+}
+api('/settings').then(s=>{S=s;$('shop').textContent=s.shop;location.hash?track():draw()}).catch(x=>$('app').textContent=x.message);
+</script>
