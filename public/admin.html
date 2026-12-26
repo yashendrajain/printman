@@ -16,7 +16,7 @@ const TOKEN_KEY = 'printman_saas_token';
 let token = localStorage.getItem(TOKEN_KEY) || '';
 let stage = 'welcome'; // welcome | login | forgot | onboarding | dashboard
 let tab = 'Dashboard'; // Dashboard | Orders | Customers | QR | Settings
-let D = null, msg = '', okMsg = '', q = '', custQ = '', frame = null, pollTimer = null;
+let D = null, msg = '', okMsg = '', q = '', custQ = '', frame = null, pollTimer = null, loginEmailVal = '';
 
 const el = (t, text, p, c) => {
   const e = document.createElement(t);
@@ -191,27 +191,71 @@ function renderLogin(root) {
   el('p', 'Accounts are created only by the Printman administrator. Public sign-up is disabled.', card, 'saas-sub');
 
   const demo = el('div', null, card, 'saas-demo-box');
-  demo.append('Test account: ');
-  el('code', 'demo@printman.in', demo);
-  demo.append(' / ');
-  el('code', 'Printman@123', demo);
+  const demoText = el('div', null, demo);
+  demoText.append('Test account: ');
+  el('code', 'demo@printman.in', demoText);
+  demoText.append(' / ');
+  el('code', 'Printman@123', demoText);
+  const fillBtn = btn('Use test account', demo, () => {
+    email.value = 'demo@printman.in';
+    loginEmailVal = email.value;
+    pw.value = 'Printman@123';
+    pw.focus();
+  }, 'btn-outline-green');
+  fillBtn.style.marginTop = '8px';
+  fillBtn.style.padding = '6px 12px';
+  fillBtn.style.fontSize = '0.8rem';
 
   if (msg) el('p', msg, card, 'err');
   if (okMsg) el('p', okMsg, card, 'saas-demo-box');
 
-  const l1 = el('label', 'Login ID (Email)', card);
-  const email = el('input', null, l1);
-  email.type = 'email'; email.placeholder = 'demo@printman.in'; email.autocomplete = 'username';
+  const form = el('form', null, card);
+  form.autocomplete = 'on';
 
-  const l2 = el('label', 'Password', card);
-  const pw = el('input', null, l2);
-  pw.type = 'password'; pw.placeholder = 'Enter your password'; pw.autocomplete = 'current-password';
+  const l1 = el('label', 'Login ID (Email)', form);
+  l1.htmlFor = 'loginEmail';
+  const email = el('input', null, form);
+  email.id = 'loginEmail';
+  email.name = 'email';
+  email.type = 'email';
+  email.placeholder = 'demo@printman.in';
+  email.autocomplete = 'username';
+  email.value = loginEmailVal;
+  email.required = true;
+  email.oninput = () => { loginEmailVal = email.value; };
 
-  const submit = async () => {
+  const l2 = el('label', 'Password', form);
+  l2.htmlFor = 'loginPw';
+  const pwWrap = el('div', null, form);
+  pwWrap.style.cssText = 'position:relative;display:flex;align-items:center;margin-top:8px';
+  const pw = el('input', null, pwWrap);
+  pw.id = 'loginPw';
+  pw.name = 'password';
+  pw.type = 'password';
+  pw.placeholder = 'Enter your password';
+  pw.autocomplete = 'current-password';
+  pw.required = true;
+  pw.style.cssText = 'margin-top:0;padding-right:68px;position:relative;z-index:2';
+
+  const eye = btn('Show', pwWrap, () => {
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    eye.textContent = show ? 'Hide' : 'Show';
+    pw.focus();
+  }, 'link-btn');
+  eye.style.cssText = 'position:absolute;right:8px;top:50%;transform:translateY(-50%);z-index:3;font-size:0.8rem;padding:4px 8px';
+
+  const go = el('button', 'Sign In →', form, 'pri');
+  go.type = 'submit';
+  go.style.width = '100%'; go.style.marginTop = '16px'; go.style.padding = '13px';
+
+  form.onsubmit = async e => {
+    e.preventDefault();
     msg = ''; okMsg = '';
+    loginEmailVal = email.value.trim();
     go.disabled = true; go.textContent = 'Signing in…';
     try {
-      const res = await api('/auth/login', { email: email.value.trim(), password: pw.value });
+      const res = await api('/auth/login', { email: loginEmailVal, password: pw.value });
       token = res.token;
       localStorage.setItem(TOKEN_KEY, token);
       if (!res.shop.onboarded) {
@@ -228,10 +272,6 @@ function renderLogin(root) {
       render();
     }
   };
-
-  const go = btn('Sign In →', card, submit, 'pri');
-  go.style.width = '100%'; go.style.marginTop = '16px'; go.style.padding = '13px';
-  pw.onkeydown = e => e.key === 'Enter' && submit();
 
   const row = el('div', null, card, 'row');
   row.style.justifyContent = 'center'; row.style.marginTop = '12px';
