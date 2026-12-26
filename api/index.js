@@ -27,7 +27,7 @@ const app = express();
 app.use(express.json({ limit: '80kb' }));
 
 const bad = (m, code = 400) => Object.assign(Error(m), { code });
-const h = f => (q, r) => f(q, r).catch(e => {
+const h = f => (q, r, next) => f(q, r, next).catch(e => {
   if (!e.code || typeof e.code !== 'number') console.error(e);
   r.status(typeof e.code === 'number' ? e.code : 500).json({
     error: typeof e.code === 'number' ? e.message : 'Something went wrong on the server. Please try again.'
