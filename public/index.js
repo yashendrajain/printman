@@ -550,6 +550,7 @@ function renderCheckout(root, bar) {
   el('h2', 'Choose payment method', pm);
   const pTiles = el('div', null, pm, 'tiles');
   const methods = [];
+  if(S.upi)methods.push(['upi',ICO.upi,'UPI Online','GPay, PhonePe, Paytm']);
   if(S.razorpay)methods.push(['razorpay',ICO.upi,'Razorpay','UPI, cards & more']);
   if(S.cashfree)methods.unshift(['cashfree',ICO.upi,'Cashfree','UPI, cards & more']);
   methods.push(['counter', ICO.clock, 'Pay at Counter', 'Cash / QR on pickup']);
@@ -721,7 +722,7 @@ async function track() {
           const im = el('img', null, qw);
           im.src = o.upiQr;
           im.alt = 'Dynamic UPI QR';
-          el('small', 'Scan this QR with GPay, PhonePe or Paytm on your phone.', qw);
+          el('small', 'Scan this QR with GPay, PhonePe, Paytm or BHIM.', qw);
           const dlQr = btn('Save QR Image', qw, () => {
             const dl = document.createElement('a');
             dl.href = o.upiQr;
@@ -730,6 +731,37 @@ async function track() {
           }, 'btn-outline-green');
           dlQr.style.cssText = 'display:block;margin:8px auto 0;padding:6px 14px;font-size:0.78rem';
         }
+
+        // Multiple UPI app buttons (YouPI-PG style — Android intent:// + iOS schemes)
+        const upiParams = `pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${payAmt}&cu=INR&tn=${encodeURIComponent('Printman Order ' + o.no)}`;
+        const ua = navigator.userAgent || '';
+        const isAndroid = /android/i.test(ua);
+        const isMobile = isAndroid || /iPhone|iPad|iPod/i.test(ua);
+        const appsTitle = el('small', 'Pay with your UPI app:', body);
+        appsTitle.style.cssText = 'display:block;text-align:center;color:var(--muted);margin:10px 0 6px;font-size:0.76rem;font-weight:700';
+        const apps = el('div', null, body, 'pg-apps');
+        const appLinks = isAndroid ? [
+          ['Google Pay', `intent://pay?${upiParams}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`],
+          ['PhonePe', `intent://pay?${upiParams}#Intent;scheme=upi;package=com.phonepe.app;end`],
+          ['Paytm', `intent://pay?${upiParams}#Intent;scheme=upi;package=net.one97.paytm;end`]
+        ] : [
+          ['Google Pay', `tez://upi/pay?${upiParams}`],
+          ['PhonePe', `phonepe://pay?${upiParams}`],
+          ['Paytm', `paytmmp://pay?${upiParams}`]
+        ];
+        appLinks.forEach(([lbl, href]) => {
+          const ab = el('a', lbl, apps, 'pg-app-btn');
+          ab.href = href;
+          if (!isMobile) {
+            ab.onclick = e => {
+              e.preventDefault();
+              toast('Scan the QR code or copy the UPI ID on your phone to pay with ' + lbl + '.');
+            };
+          }
+        });
+        const anyApp = el('a', `Any UPI App (BHIM / CRED / GPay / PhonePe)`, body, 'btn btn-outline-green');
+        anyApp.style.cssText = 'width:100%;margin-bottom:10px;font-size:0.82rem';
+        anyApp.href = `upi://pay?${upiParams}`;
 
         el('p','Scan the QR or pay the exact amount in your UPI app. Check the recipient name before paying.',body);
         el('strong',S.upi,body);

@@ -221,7 +221,8 @@ app.post('/api/orders', h(async (q, r) => {
   const { name, phone, items, total, shop: shopSlug, paymentMethod } = q.body || {};
   const shop = await getShopBySlug(shopSlug);
   const chosenMethod=paymentMethod;
-  if(chosenMethod!=='counter'&&!gateway.enabled(shop.id,chosenMethod))throw bad('Select an available payment method.');
+  const upiAllowed = chosenMethod === 'upi' && !!shop.upi;
+  if(chosenMethod!=='counter'&&!upiAllowed&&!gateway.enabled(shop.id,chosenMethod))throw bad('Select an available payment method.');
   const request_id=q.get('Idempotency-Key');
   if(!uuid.test(request_id))throw bad('Missing order request ID.');
   const request_hash=crypto.createHash('sha256').update(JSON.stringify(q.body)).digest('hex');
