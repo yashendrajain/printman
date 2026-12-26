@@ -9,6 +9,7 @@ const {
   SUPABASE_SERVICE_KEY: KEY,
   ADMIN_PASSWORD: SUPER_PASS,
   SESSION_SECRET,
+  UPI_WEBHOOK_SECRET,
   CRON_SECRET,
   DISABLE_DEMO
 } = process.env;
@@ -268,8 +269,9 @@ app.post('/api/verify', h(async (q, r) => {
 
 app.post('/api/orders', h(async (q, r) => {
   await cleanupExpiredFiles(false);
-  const { name, phone, items, total, shop: shopSlug } = q.body || {};
+  const { name, phone, items, total, shop: shopSlug, paymentMethod } = q.body || {};
   const shop = await getShopBySlug(shopSlug);
+  const chosenMethod = paymentMethod === 'upi' && shop.upi ? 'upi' : 'counter';
   const cleanName = typeof name === 'string' ? name.trim().slice(0, 60) : '';
   if (!cleanName || !/^\d{10}$/.test(phone)) {
     throw bad('Enter your name and 10-digit mobile number.');
@@ -306,14 +308,37 @@ app.post('/api/orders', h(async (q, r) => {
   const sum = Math.round(list.reduce((a, i) => a + i.amount, 0) * 100) / 100;
   if (sum !== total) throw bad('Prices changed. Reload the page and try again.', 409);
 
+  // Generate unique micro-paise offset for UPI orders (UPILerify-style anti-collision)
+  let payAmount = sum;
+  if (chosenMethod === 'upi') {
+    const pending = await sb.from('orders')
+      .select('pay_amount,total')
+      .eq('shop_id', shop.id)
+      .eq('paid', false)
+      .neq('status', 'Cancelled');
+    const used = new Set((pending.data || []).map(x => Number(x.pay_amount || x.total).toFixed(2)));
+    for (let paise = 1; paise <= 99; paise++) {
+      const candidate = Math.round((sum + paise / 100) * 100) / 100;
+      if (!used.has(candidate.toFixed(2))) { payAmount = candidate; break; }
+    }
+  }
+
   const totalPages = list.reduce((a, i) => a + i.pages * i.copies, 0);
-  const o = ok(await sb.from('orders').insert({
+  const orderRow = {
     shop_id: shop.id,
     name: cleanName,
     phone,
     items: list,
-    total: sum
-  }).select('key,no').single());
+    total: sum,
+    payment_method: chosenMethod,
+    pay_amount: payAmount
+  };
+  let ins = await sb.from('orders').insert(orderRow).select('key,no').single();
+  // Fallback if user hasn't re-run setup.sql for payment_method/pay_amount columns yet
+  if (ins.error && /payment_method|pay_amount/i.test(ins.error.message || '')) {
+    ins = await sb.from('orders').insert({ shop_id: shop.id, name: cleanName, phone, items: list, total: sum }).select('key,no').single();
+  }
+  const o = ok(ins);
 
   // Save repeat-customer record (name, phone, stats only — NEVER saves the document)
   const existing = await sb.from('customers').select('*').eq('shop_id', shop.id).eq('phone', phone).maybeSingle();
@@ -347,13 +372,64 @@ const findOrderByKey = async k => {
 };
 
 app.get('/api/track/:k', h(async (q, r) => {
-  const { no, status, total, paid, utr, shop_id } = await findOrderByKey(q.params.k);
+  const o = await findOrderByKey(q.params.k);
+  const { no, status, total, paid, utr, shop_id } = o;
+  const payment_method = o.payment_method || 'counter';
+  const pay_amount = Number(o.pay_amount || total);
   let shopName = 'Print Store', upi = '';
   if (shop_id) {
     const sh = await sb.from('shops').select('name,upi').eq('id', shop_id).maybeSingle();
     if (sh.data) { shopName = sh.data.name || shopName; upi = sh.data.upi || ''; }
   }
-  r.json({ no, status, total, paid, utr, shop: shopName, upi });
+  let upiUrl = '', upiQr = '';
+  if (!paid && status !== 'Cancelled' && upi) {
+    upiUrl = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(shopName)}&am=${pay_amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Printman Order ' + no)}`;
+    if (payment_method === 'upi') {
+      upiQr = await QR.toDataURL(upiUrl, { width: 420, margin: 2, color: { dark: '#1c1c1c', light: '#ffffff' } });
+    }
+  }
+  r.json({ no, status, total, pay_amount, payment_method, paid, utr, shop: shopName, upi, upiUrl, upiQr });
+}));
+
+// Signed UPI verification webhook (compatible with UPILerify / IMAP listeners / notification listeners)
+// Header: x-webhook-signature = HMAC-SHA256 hex of raw JSON body using UPI_WEBHOOK_SECRET (or ADMIN_PASSWORD)
+app.post('/api/webhooks/upi', h(async (q, r) => {
+  const secret = UPI_WEBHOOK_SECRET || SUPER_PASS;
+  if (!secret || secret.length < 10) throw bad('Webhook secret not configured on server.', 503);
+  const sig = String(q.get('x-webhook-signature') || '');
+  const expected = crypto.createHmac('sha256', secret).update(JSON.stringify(q.body || {})).digest('hex');
+  if (!sig || !same(sig, expected)) throw bad('Invalid webhook signature.', 401);
+
+  const utr = String(q.body?.utr || '').trim();
+  const amount = Number(q.body?.amount);
+  const orderNo = q.body?.orderNo ? Number(q.body.orderNo) : null;
+  const shopSlug = q.body?.shop ? String(q.body.shop).trim().toLowerCase() : null;
+  if (!/^\d{12}$/.test(utr) || !Number.isFinite(amount) || amount <= 0) {
+    throw bad('Provide a valid 12-digit utr and positive amount.');
+  }
+
+  let query = sb.from('orders').select('*').eq('paid', false).neq('status', 'Cancelled');
+  if (shopSlug) {
+    const sh = await sb.from('shops').select('id').eq('slug', shopSlug).maybeSingle();
+    if (!sh.data) throw bad('Shop not found.', 404);
+    query = query.eq('shop_id', sh.data.id);
+  }
+  if (orderNo) query = query.eq('no', orderNo);
+
+  const pending = ok(await query.order('at', { ascending: false }).limit(50));
+  const match = pending.find(o => Math.abs(Number(o.pay_amount || o.total) - amount) < 0.005);
+  if (!match) throw bad('No matching pending order found for this amount.', 404);
+
+  const { error } = await sb.from('orders').update({
+    paid: true,
+    paid_at: new Date().toISOString(),
+    utr
+  }).eq('no', match.no);
+  if (error) {
+    if (error.code === '23505') throw bad('UTR already verified for another order.', 409);
+    throw error;
+  }
+  r.json({ ok: true, orderNo: match.no, status: 'verified', amount });
 }));
 
 app.post('/api/track/:k/utr', h(async (q, r) => {

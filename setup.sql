@@ -63,8 +63,10 @@ create table if not exists orders (
   utr text unique
 );
 
--- If upgrading an existing orders table from v1, ensure shop_id column exists:
+-- If upgrading an existing orders table from v1, ensure SaaS & UPI verification columns exist:
 alter table orders add column if not exists shop_id uuid references shops(id) on delete cascade;
+alter table orders add column if not exists payment_method text not null default 'counter';
+alter table orders add column if not exists pay_amount numeric;
 
 -- 5. Expenses (strictly isolated per shop_id)
 create table if not exists expenses (

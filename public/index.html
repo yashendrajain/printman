@@ -40,7 +40,7 @@ if (window.pdfjsLib) {
 const $ = id => document.getElementById(id);
 const SHOP_SLUG = new URLSearchParams(location.search).get('shop') || '';
 let S = { slug: SHOP_SLUG, shop: 'Print Store', upi: '', bwS: 3, bwD: 5, coS: 10, coD: 18, staple: 5, spiral: 40 };
-let items = [], view = 'home', editIdx = 0, ctrl = null, msg = '', who = { name: '', phone: '' }, sending = false, timer = null;
+let items = [], view = 'home', editIdx = 0, ctrl = null, msg = '', who = { name: '', phone: '' }, payMethod = 'counter', wasUnpaid = false, showPaidDone = false, sending = false, timer = null;
 
 const el = (tag, text, parent, cls) => {
   const e = document.createElement(tag);
@@ -525,11 +525,34 @@ function renderCheckout(root, bar) {
     n.oninput = () => { who[k] = n.value; };
   }
 
+  // Payment method selector card
+  const pm = el('section', null, pad, 'enter');
+  pm.style.animationDelay = '110ms';
+  el('h2', 'Choose payment method', pm);
+  const pTiles = el('div', null, pm, 'tiles');
+  if (!S.upi) payMethod = 'counter';
+  const methods = [];
+  if (S.upi) methods.push(['upi', ICO.upi, 'UPI Online', 'Direct to shop UPI']);
+  methods.push(['counter', ICO.clock, 'Pay at Counter', 'Cash / QR on pickup']);
+  methods.forEach(([val, ico, label, sub]) => {
+    const b = el('button', null, pTiles, 'tile' + (payMethod === val ? ' on' : ''));
+    b.type = 'button';
+    svgEl(ico, b, 'tile-ico');
+    const tx = el('span', null, b, 'tile-text');
+    el('b', label, tx);
+    el('small', sub, tx);
+    b.onclick = () => { payMethod = val; draw(); };
+  });
+  if (payMethod === 'upi') {
+    el('small', 'Exact amount (with unique paise) is shown on the next screen for instant verification.', pm).style.display = 'block';
+    pm.lastChild.style.marginTop = '8px';
+  }
+
   // Fixed checkout bottom bar
   bar.hidden = false;
   const meta = el('div', null, bar, 'bar-checkout-meta');
   el('small', 'Pay using', meta);
-  el('b', S.upi ? 'UPI / Counter' : 'Counter Cash', meta);
+  el('b', payMethod === 'upi' ? 'UPI Online' : 'Pay at Counter', meta);
 
   const place = el('button', null, bar, 'pri bar-place');
   place.type = 'button';
@@ -537,7 +560,7 @@ function renderCheckout(root, bar) {
   const pl = el('span', null, place, 'bar-place-left');
   el('strong', '₹' + total(), pl);
   el('span', 'TOTAL', pl);
-  el('span', sending ? 'Placing…' : 'Place Order ▸', place);
+  el('span', sending ? 'Placing…' : (payMethod === 'upi' ? 'Proceed to Pay ▸' : 'Place Order ▸'), place);
   place.onclick = async () => {
     sending = true;
     msg = '';
@@ -546,10 +569,13 @@ function renderCheckout(root, bar) {
       const { key } = await api('/orders', {
         ...who,
         shop: SHOP_SLUG || S.slug,
+        paymentMethod: payMethod,
         total: total(),
         items: items.map(({ c, thumb, ...rest }) => rest)
       });
       items = [];
+      wasUnpaid = payMethod === 'upi';
+      showPaidDone = false;
       location.hash = key;
       view = 'done';
       sending = false;
@@ -580,6 +606,17 @@ async function track() {
     const o = await api('/track/' + encodeURIComponent(k));
     if (o.shop) S.shop = o.shop;
     if (o.upi !== undefined) S.upi = o.upi;
+    const payAmt = Number(o.pay_amount || o.total).toFixed(2);
+    const isUpi = o.payment_method === 'upi' && !!S.upi;
+
+    // Trigger celebration confirmation when payment flips from unpaid → paid
+    if (o.paid && wasUnpaid) {
+      wasUnpaid = false;
+      showPaidDone = true;
+    } else if (!o.paid) {
+      wasUnpaid = true;
+    }
+
     if (document.activeElement && document.activeElement.id !== 'utr') {
       const a = $('app');
       a.textContent = '';
@@ -591,54 +628,96 @@ async function track() {
       el('h1', S.shop || 'Print Store', tl, 'topbar-title');
 
       const pad = el('div', null, a, 'pad');
-      const s = el('section', null, pad, 'enter');
-      const sp = el('div', null, s, 'status-pill');
-      el('span', null, sp, 'status-dot');
-      el('span', o.status, sp);
 
-      el('div', 'Order #' + o.no, s, 'big');
-      el('p', `Total ₹${o.total} • ${o.paid ? 'Payment received' : 'Pending payment'}`, s).style.color = 'var(--muted)';
-
-      if (o.status !== 'Cancelled') {
-        const idx = ['New', 'Printing', 'Ready', 'Delivered'].indexOf(o.status);
-        const ts = el('div', null, s, 'track-steps');
-        ['Received', 'Printing', 'Ready', 'Picked up'].forEach((label, n) => {
-          el('div', label, ts, 'track-step' + (n <= idx ? ' done' : ''));
-        });
+      // Animated Payment Successful interstitial before Order Status
+      if (showPaidDone) {
+        const sc = el('section', null, pad, 'enter');
+        sc.style.textAlign = 'center';
+        sc.style.padding = '32px 20px';
+        const badge = el('div', '✓', sc);
+        badge.style.cssText = 'width:68px;height:68px;border-radius:999px;background:var(--green);color:#fff;font-size:2.2rem;font-weight:800;display:flex;align-items:center;justify-content:center;margin:0 auto 14px;box-shadow:0 10px 26px rgba(38,128,24,0.3)';
+        el('h2', 'Payment done successfully!', sc).style.fontSize = '1.35rem';
+        el('p', `Order #${o.no} • ₹${payAmt} confirmed`, sc).style.color = 'var(--muted)';
+        btn('View Order Status →', sc, () => { showPaidDone = false; track(); }, 'pri').style.width = '100%';
+        timer = setTimeout(() => { showPaidDone = false; track(); }, 2800);
+        return;
       }
 
-      if (o.paid) {
-        el('div', 'Payment verified by the shop. Show your order number at the counter.', s, 'co-note');
-      } else if (o.status !== 'Cancelled') {
-        if (S.upi) {
-          const l = el('a', 'Pay ₹' + o.total + ' with UPI', s, 'btn pri');
-          l.style.width = '100%';
-          l.href = `upi://pay?pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${o.total}&cu=INR&tn=Order%20${o.no}`;
-          el('p', o.utr ? 'Reference sent! The shop is verifying it.' : 'After paying, enter the 12-digit UPI reference number (or pay at the counter).', s).style.fontSize = '0.88rem';
-          const n = el('input', null, s);
-          n.id = 'utr';
-          n.placeholder = '12-digit UPI reference number';
-          n.inputMode = 'numeric';
-          n.maxLength = 12;
-          n.value = o.utr || '';
-          const er = el('p', '', s, 'err');
-          btn('Send reference', s, async () => {
-            try {
-              await api(`/track/${encodeURIComponent(k)}/utr`, { utr: n.value });
-              n.blur();
-              document.activeElement.blur();
-              track();
-            } catch (x) {
-              er.textContent = x.message;
-            }
-          }, 'btn-outline-green').style.width = '100%';
-        } else {
-          el('div', 'Please pay ₹' + o.total + ' at the counter when picking up.', s, 'co-note');
+      const s = el('section', null, pad, 'enter');
+      const waitingUpi = isUpi && !o.paid && o.status !== 'Cancelled';
+
+      if (waitingUpi) {
+        const sp = el('div', null, s, 'status-pill');
+        el('span', null, sp, 'status-dot');
+        el('span', 'Awaiting UPI Payment', sp);
+        el('div', 'Pay ₹' + payAmt, s, 'big');
+        el('p', `Order #${o.no} • Pay this exact amount so we can auto-confirm your payment instantly.`, s).style.color = 'var(--muted)';
+
+        if (o.upiQr) {
+          const qrBox = el('div', null, s);
+          qrBox.style.cssText = 'text-align:center;margin:14px 0';
+          const im = el('img', null, qrBox);
+          im.src = o.upiQr;
+          im.alt = 'UPI Payment QR';
+          im.style.cssText = 'width:200px;height:200px;border-radius:12px;border:1px solid var(--line);padding:6px;background:#fff';
+        }
+
+        const l = el('a', `Pay ₹${payAmt} with UPI App →`, s, 'btn pri');
+        l.style.width = '100%';
+        l.href = o.upiUrl || `upi://pay?pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${payAmt}&cu=INR&tn=Order%20${o.no}`;
+
+        const copyRow = el('div', null, s, 'row');
+        el('small', `UPI ID: ${S.upi}`, copyRow);
+        btn('Copy UPI ID', copyRow, async () => {
+          try { await navigator.clipboard.writeText(S.upi); } catch {}
+        }, 'btn-outline-green');
+
+        el('div', o.utr ? 'Reference received! Verifying your payment…' : 'After paying, your order status opens automatically once verified — or enter your 12-digit UTR below.', s, 'co-note').style.marginTop = '12px';
+
+        const n = el('input', null, s);
+        n.id = 'utr';
+        n.placeholder = '12-digit UPI reference (UTR)';
+        n.inputMode = 'numeric';
+        n.maxLength = 12;
+        n.value = o.utr || '';
+        const er = el('p', '', s, 'err');
+        btn('Verify Reference (UTR)', s, async () => {
+          try {
+            await api(`/track/${encodeURIComponent(k)}/utr`, { utr: n.value });
+            n.blur();
+            document.activeElement.blur();
+            track();
+          } catch (x) {
+            er.textContent = x.message;
+          }
+        }, 'btn-outline-green').style.width = '100%';
+      } else {
+        const sp = el('div', null, s, 'status-pill');
+        el('span', null, sp, 'status-dot');
+        el('span', o.status, sp);
+
+        el('div', 'Order #' + o.no, s, 'big');
+        el('p', `Total ₹${o.total} • ${o.paid ? 'Payment done successfully ✓' : 'Pay at counter'}`, s).style.color = o.paid ? 'var(--green)' : 'var(--muted)';
+
+        if (o.status !== 'Cancelled') {
+          const idx = ['New', 'Printing', 'Ready', 'Delivered'].indexOf(o.status);
+          const ts = el('div', null, s, 'track-steps');
+          ['Received', 'Printing', 'Ready', 'Picked up'].forEach((label, n) => {
+            el('div', label, ts, 'track-step' + (n <= idx ? ' done' : ''));
+          });
+        }
+
+        if (o.paid) {
+          el('div', `Payment confirmed${o.utr ? ' (UTR ' + o.utr + ')' : ''}. Show Order #${o.no} at the counter.`, s, 'co-note');
+        } else if (o.status !== 'Cancelled') {
+          el('div', `Please pay ₹${o.total} at the counter when picking up your prints.`, s, 'co-note');
         }
       }
 
-      btn('Start new order', pad, () => { location.href = SHOP_SLUG ? '/?shop=' + encodeURIComponent(SHOP_SLUG) : '/'; }, 'pri').style.width = '100%';
+      btn('Start new order', pad, () => { location.href = SHOP_SLUG ? '/?shop=' + encodeURIComponent(SHOP_SLUG) : '/'; }, 'btn-outline-green').style.width = '100%';
     }
+    timer = setTimeout(track, (!o.paid && isUpi) ? 3500 : 10000);
+    return;
   } catch (x) {
     $('app').textContent = x.message;
   }
