@@ -53,7 +53,7 @@ function quick(){
   commands({'Upload files':()=>$('pick').click(),'Upload photos':()=>$('pickPhoto').click(),
     'Shop and language':()=>{view='home';draw()},...(items.length?{'Edit files':()=>{view='edit';draw()},Checkout:()=>{view='pay';draw()}}:{})});
 }
-shortcut(quick);
+
 function draw(pop=false){
   if(location.hash)return;
   document.documentElement.lang=lang;

@@ -752,8 +752,6 @@ function renderDashboard(root) {
   const tl = el('div', null, top);
   el('h1', tab === 'QR' ? 'My Shop QR' : tab, tl, 'saas-topbar-title');
   el('div', `${s.name || 'Printman'} • ${s.city || 'Digital Printing'}`, tl, 'saas-topbar-sub');
-  const quickButton=btn('⌘ / Ctrl K',top,menu,'pill-ghost');
-  flyout(quickButton,navItems.map(([key,label])=>[label,()=>changeTab(key)]));
   btn('↻ Refresh', top, () => act(async () => {}, ''), 'pill-ghost');
 
   if(D.role==='staff')btn('Sign out',top,()=>signOut(true),'pill-ghost');

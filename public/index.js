@@ -298,7 +298,7 @@ function renderHome(root) {
     el('span', sub, m);
   });
 
-  btn('Quick actions · Ctrl / ⌘ K',pad,quick,'pill-ghost');
+
   // Google Reviews Bento Card
   const rev = el('div', null, pad, 'reviews-card enter');
   rev.style.animationDelay = '190ms';
