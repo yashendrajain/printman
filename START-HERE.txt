@@ -1,90 +1,90 @@
-PRINTMAN   /   Counter and payment update
+PRINTMAN | Verified checkout
 
-1. Before replacing your current deployment
+Before deployment
+-----------------
+Use a separate staging Supabase project and Vercel Preview. Run setup.sql in
+Supabase SQL Editor after a backup, then deploy all files from the ZIP root.
+The migration removes the unused report and queue functions. It preserves
+old records, including previously saved costs. See README.txt for required
+hosting secrets, the private bucket, and the 15-minute deletion scheduler.
+Use a separate database for testing. Test receipts must never be used for
+real shop orders. Do not commit keys. Set APP_ORIGIN to the exact HTTPS origin
+without a trailing slash. Allow incoming gateway webhook POSTs through any
+hosting protection without altering their body or signature headers.
 
-Back up the database. In a staging Supabase project run the entire setup.sql,
-including the functions at the bottom. It upgrades the schema in the supplied
-archive. Do not deploy the new API against the old schema. Upload the project
-root with public, api, lib, package files and vercel.json. Keep server secrets in
-Vercel environment settings. Set APP_ORIGIN to the exact HTTPS shop domain with
-no trailing slash. Keep the existing 15-minute cleanup job, or if missing,
-configure Vault, pg_net and schedule.sql as explained in README.txt.
+Choose Cashfree or Razorpay, or configure both. Each credential set is mapped
+to one shop UUID on this deployment. Find it in admin Settings. Other shops
+use counter payments. Credentials belong to the merchant who receives funds.
+A personal UPI ID alone does not enable automatic confirmation.
 
-2. Payment checklist
+Cashfree hosted checkout
+------------------------
+1. Activate the merchant account and UPI, whitelist the checkout website,
+   and configure these server environment variables for staging.
 
-The two screenshots show a bank-limit refusal and a security decline. Neither
-shows a captured payment. A new repository cannot authorize a declined debit.
-Direct UPI QR is separate from Razorpay. A typed UTR cannot prove settlement.
+   CASHFREE_APP_ID
+   CASHFREE_SECRET_KEY
+   CASHFREE_SHOP_ID
+   CASHFREE_MODE=sandbox
 
-For automatic verification choose Razorpay at checkout. The included integration
-uses the official checkout and REST endpoints. One shop UUID is connected to
-one merchant account per deployment. Other shops use Shop UPI or counter.
-Open admin Settings to see the shop UUID. In Vercel set all four values.
+2. In the matching Cashfree environment, add the successful payment webhook
+   at https://YOUR-HOST/api/webhooks/cashfree and use the current payment
+   webhook format with x-webhook-timestamp and x-webhook-signature.
+   The endpoint verifies the original signed body with the merchant secret,
+   fetches payments and checks SUCCESS, is_captured, INR, amounts,
+   payment/order IDs and the provider's PAID order status.
+3. Use the test environment first. For production, use production credentials
+   and CASHFREE_MODE=production. Reconfigure the live webhook and redeploy.
 
-  RAZORPAY_SHOP_ID          Exact shop UUID
-  RAZORPAY_KEY_ID           Merchant test key ID
-  RAZORPAY_KEY_SECRET       Matching test secret
-  RAZORPAY_WEBHOOK_SECRET   Separate webhook signing secret
+Razorpay hosted checkout
+------------------------
+1. Set RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_SHOP_ID and a separate
+   random RAZORPAY_WEBHOOK_SECRET. Activate UPI and automatic capture.
+2. Subscribe to payment.captured and order.paid at
+   https://YOUR-HOST/api/webhooks/razorpay using that webhook secret.
+   Checkout signatures and webhook signatures use different secrets.
+   Verification checks the stored order ID and fetches the payment server-side.
+3. Use matching test credentials and webhook in Preview. Use the live key pair
+   and live webhook for production. Vercel production rejects test keys.
+   On self-hosted production set PRINTMAN_LIVE=true for equivalent checks.
 
-Use the same account and mode for all four settings and redeploy. Configure
-automatic capture and subscribe to payment.captured and order.paid at
-https://YOUR-DOMAIN/api/webhooks/razorpay with that webhook secret. Keep
-the original body unmodified. The endpoint needs public access without a
-deployment login. Only the key ID goes to the browser.
+How to use
+----------
+Customers select a configured provider at checkout, then select an available
+UPI app or QR in its hosted interface. Payment choices depend on the merchant,
+app, browser and device. Personal UPI deep links are no longer offered for
+new website payments. No SMS or Gmail access is required. The former
+/api/webhooks/upi listener is disabled. Older direct UPI orders still need
+the owner to check bank credit. A UTR for an unrelated transfer cannot verify
+a hosted checkout.
 
-Test an authorized-only result (unpaid), captured result (paid), dismissal,
-failed attempt and repeated event. Check payment status fetches attempts for
-the stored gateway order. The shop owner can use Check Razorpay in Orders.
-An active customer page also checks an outstanding checkout periodically until
-upload expiry. An open gateway order cannot be manually marked as cash because
-a late debit could collect twice. Reconcile disputed, late or refunded orders
-in the merchant dashboard. This release does not implement refund accounting.
+Use Verify UTR for a 12-digit bank reference, or Check payment status.
+A UTR starts a provider lookup and is checked against the reference if present.
+A captured payment against the exact order can also be confirmed without
+a UTR. The backend never uses a typed number as proof of payment.
+The tracking screen polls Printman and periodically checks the provider
+during the active upload window. Signed webhooks can confirm payments
+while the customer is away. If debited, check status before retrying.
+For late payments after file expiry contact the shop. Refunds and disputes
+must be reconciled in the provider dashboard.
 
-For Shop UPI, use the shop QR or copy the UPI ID. Confirm the payee. If debited,
-do not repeat the payment. The owner checks the credit in the bank before
-confirming the UTR, or an existing trusted signed bank listener can confirm it
-as described in README.txt. No bank account scraping or Gmail integration is
-bundled. An unconfigured listener cannot automatically verify direct UPI.
+For physical sales choose New sale. For an existing order choose Receive
+payment. Confirm cash only after counting it or counter UPI only after
+checking bank credit independently. Mark complete is selected by default.
+Untick it if you still need to print the files. Completed orders remove
+access to files and show only Receipt. A started online transaction cannot
+be overwritten by a cash payment. Keep the order open for reconciliation
+if the provider has not confirmed it.
 
-3. At the counter
+Release checklist
+-----------------
+Run npm ci --ignore-scripts and npm test on Node 22. Check the Settings screen
+lists the expected provider. Confirm one sandbox success, one decline,
+a pending payment, delayed callback, repeated webhook and an interrupted
+connection. Match transactions between both dashboards and test a receipt.
+After deployment, verify real UPI availability on Android and iPhone with
+your approved merchant account before onboarding shops.
 
-Dashboard or Orders > New sale. Add one or more services, quantities, unit
-prices and direct costs. Customer details are optional for walk-ins. Cash and
-confirmed UPI close the sale and issue a receipt. Unpaid sales enter the queue.
-For any eligible existing order use Orders > Receive payment > Cash > OK after
-receiving the money. Use UPI only after checking the credit. Only owners can
-record payments. Payment confirmation is final in the app.
-
-Receipts are shown automatically on the customer's original tracking page.
-For walk-ins open Receipt and let the customer scan the QR, or print, save as
-PDF or share the private link. Keep links private. No automatic SMS or email
-is sent. These are payment receipts, not GST tax invoices. Newly created orders
-retain a snapshot of the shop details. Old orders use current shop details.
-
-Profit & costs > enter actual paper, ink and binding costs before taking orders.
-Reports use paid sales minus saved direct costs minus recorded expenses. Use
-Settings to record rent, salaries, gateway fees, wastage and other expenses.
-Avoid counting the same costs twice. Older bills without costs are flagged.
-Reports use Indian time and cash-based accounting. Token numbers follow the
-global order ID and may have gaps. The board shows up to 200 active jobs for
-the signed-in shop. It is a staff-controlled view, not a public kiosk login.
-
-4. Printman Studio
-
-Choose Edit PDF & photos on the customer page. Select files, order them, select
-pages and create a preview. Download or add the result to the print queue.
-Use separate ranges to extract separate files. PDF compression and 2/4-up
-layouts rasterize content. Verify legibility and dimensions. Compressing may
-increase some file sizes. Photo slots fit images without changing proportions.
-Local processing depends on browser memory. Supported files exclude locked
-PDFs. The PDF renderer needs access to the CDN. Originals remain local in Studio
-until the user chooses to upload the output.
-
-5. Verification
-
-Clean offline install, seven automated tests and simulated DOM checks passed.
-Tests include failed and pending gateway attempts, callback verification,
-duplicate delivery, reconciliation, cash billing, receipts, tenant isolation,
-profit, queue and PDF handling. Live banking, deployment configuration,
-physical printing, actual browser layout, image conversion and email or
-notification delivery have not been verified. Use staging before rollout.
+This archive uses gateway REST APIs and hosted browser checkout, not a
+self-hosted SMS payment observer. Local tests use simulated gateway responses,
+embedded PostgreSQL and DOM checks, not a live banking environment.

@@ -360,7 +360,7 @@ function renderOnboarding(root) {
   field('pincode', 'Pincode', 'e.g. 380009', 'text', s.pincode);
   const addr = field('address', 'Full shop address *', 'Street, shop no., landmark', 'text', s.address);
   addr.parentElement.style.gridColumn = '1 / -1';
-  field('upi', 'UPI ID (for customer payments)', 'e.g. shop@upi', 'text', s.upi);
+  field('upi', 'UPI ID (optional counter use)', 'e.g. shop@upi', 'text', s.upi);
   const slugInp = field('slug', 'Unique shop link code *', 'e.g. jain-print-hub', 'text', s.slug);
 
   inp.name.oninput = () => {
@@ -398,18 +398,16 @@ function renderOnboarding(root) {
 function renderDashTab(v) {
   const s = D.shop;
   const customers=D.customers||[];
-  const {inc,exp,dues,pagesMonth,repeats,activeOrders}=D.stats;
+  const {inc,exp,dues,pagesMonth,repeats}=D.stats;
 
-  el('p','Collected today · '+rs(D.stats.today)+'   /   Direct costs this month · '+rs(D.stats.direct),v);
+  el('p','Collected today · '+rs(D.stats.today),v);
   const kpi = el('div', null, v, 'kpi-grid');
   [
     ['Received this month', rs(inc), true],
-    ['Est. profit'+(D.stats.uncosted?' · costs missing':''), rs(inc-exp-(D.stats.direct||0)),true],
     ['Pages ordered (month)', pagesMonth, false],
     ['Unpaid dues', rs(dues), false],
     ['Repeat customers', repeats, false],
     ['Total customers', D.stats.customers, false],
-    ['Active print queue', activeOrders, false],
     ['Budget left', s.budget ? rs(s.budget - exp) : 'Not set', false]
   ].forEach(([lbl, val, accent]) => {
     const c = el('div', null, kpi, 'kpi-card' + (accent ? ' accent' : ''));
@@ -492,7 +490,7 @@ function renderOrdersTab(v) {
       const c = el('div', null, list, 'ord-card');
       const hd = el('div', null, c, 'ord-head');
       const left = el('div', null, hd);
-      el('div', `P${String(o.no).padStart(3,'0')} • ${o.name}${o.manual?' · Counter':''}`, left, 'ord-cust');
+      el('div', `#${o.no} • ${o.name}${o.manual?' · Counter':''}`, left, 'ord-cust');
       el('div', `${o.phone} • ${new Date(o.at).toLocaleString('en-IN')}`, left, 'ord-phone');
       const right = el('div', null, hd);
       right.style.textAlign = 'right';
@@ -509,7 +507,7 @@ function renderOrdersTab(v) {
         const rangeTxt = i.totalPages && (i.pageFrom > 1 || i.pageTo < i.totalPages) ? ` (pages ${i.pageFrom}–${i.pageTo} of ${i.totalPages})` : '';
         el('div', `${i.name} — ${i.pages} pg${rangeTxt} × ${i.copies} • ${i.color ? 'COLOUR' : 'B & W'} • ${i.duplex ? 'BOTH SIDES' : 'ONE SIDE'} • ${i.land ? 'Landscape' : 'Portrait'}${i.bind && i.bind !== 'none' ? ' • ' + i.bind : ''}`, ir, 'ord-item-info');
         if(Date.now()>=(i.uploadedAt||Date.parse(o.at))+900000)el('small','File expired',ir);
-        else if (!done&&!(o.payment_method==='razorpay'&&!o.paid)) {
+        else if (!done&&!(['razorpay','cashfree'].includes(o.payment_method)&&!o.paid)) {
           const actions = el('div', null, ir);
           actions.style.display = 'flex'; actions.style.gap = '6px';
           const pBtn = btn('Direct Print', actions, async () => {
@@ -529,26 +527,37 @@ function renderOrdersTab(v) {
       el('small', `Status: ${o.status}`, foot).style.fontWeight = '700';
       const btns = el('div', null, foot);
       btns.style.display = 'flex'; btns.style.gap = '6px'; btns.style.flexWrap = 'wrap';
-      if (!done&&!(o.payment_method==='razorpay'&&!o.paid&&o.checkout_started)) {
-        ['Printing', 'Ready', 'Delivered', 'Cancelled'].forEach(st => {
-          btn(st, btns, () => {
-            if (st === 'Delivered' || st === 'Cancelled') {
-              const confirmB = btn('Confirm ' + st, btns, () => act(() => api('/saas/order/' + o.no, { status: st }), `Order #${o.no} marked ${st}.`), 'on');
-              setTimeout(() => confirmB.remove(), 4500);
-            } else {
-              optimistic(o,st);
-            }
-          }, o.status === st ? 'on' : '');
-        });
+      if(done&&o.paid){
+        btn('Receipt',btns,()=>showReceipt(o.no),'pri');
+        return;
       }
-      if(D.role==='owner'&&o.status!=='Cancelled'){
-        if(o.paid)btn('Receipt',btns,()=>showReceipt(o.no),'pri');
-        else if(o.payment_method==='razorpay'&&o.checkout_started){
-          btn('Check Razorpay',btns,async()=>{
-            try{const {state}=await api('/saas/reconcile/'+o.no,{});toast('Gateway status · '+state);await loadDashboard()}
-            catch(e){toast(e.message)}
-          },'pri');
-        }else btn('Receive payment',btns,()=>collect(o),'pri');
+      if(o.status==='Cancelled')return;
+      const online=['razorpay','cashfree'].includes(o.payment_method);
+      if(!done&&(!online||o.paid)){
+        for(const st of ['Printing','Ready']){
+          if(st===o.status||o.status==='Ready')continue;
+          btn(st,btns,()=>optimistic(o,st));
+        }
+      }
+      if(o.paid){
+        btn('Complete',btns,()=>{
+          if(confirm('Complete order #'+o.no+' and remove print files?'))
+            act(()=>api('/saas/order/'+o.no,{status:'Delivered'}),'Order completed.');
+        },'pri');
+        btn('Receipt',btns,()=>showReceipt(o.no));
+      }else{
+        if(D.role==='owner'){
+          if(online&&o.checkout_started){
+            const verify=btn('Check payment',btns,async()=>{
+              verify.disabled=true;
+              try{const {state}=await api('/saas/reconcile/'+o.no,{});toast('Gateway status · '+state);await loadDashboard()}
+              catch(e){toast(e.message)}finally{verify.disabled=false}
+            },'pri');
+          }else btn('Receive payment',btns,()=>collect(o),'pri');
+        }
+        if(!done&&!(online&&o.checkout_started))btn('Cancel',btns,()=>{
+          if(confirm('Cancel order #'+o.no+'?'))act(()=>api('/saas/order/'+o.no,{status:'Cancelled'}),'Order cancelled.');
+        });
       }
     });
   };
@@ -650,8 +659,7 @@ function renderSettingsTab(v) {
   const s = D.shop;
   const payments=el('section',null,v);
   el('h2','Payment setup',payments);
-  el('p',D.gatewayReady?'Razorpay credentials configured. Verify a test payment before launch.':'Razorpay is off for this shop. Check the four server settings in START-HERE.txt.',payments);
-  el('p',s.upi?'Shop UPI requires a signed bank event or manual confirmation.':'Add a UPI ID below to accept shop QR payments.',payments);
+  el('p',D.gateways?.length?'Configured for '+D.gateways.map(paymentName).join(' and ')+'. Verify a test payment before launch.':'Online checkout is off. Configure a provider using START-HERE.txt.',payments);
   el('small','Shop UUID · '+s.id,payments);
   const prof = el('section', null, v);
   el('h2', 'Shop profile & pricing', prof);
@@ -737,17 +745,8 @@ function renderSettingsTab(v) {
   });
 
   const so = el('section', null, v);
-  el('h2', 'Auto-verify UPI webhook (optional)', so);
-  el('small', 'Only a trusted server can confirm the exact shop, order number, amount and UTR using a signed request.', so);
-  const whUrl = location.origin + '/api/webhooks/upi';
-  const whBox = el('div', null, so, 'saas-demo-box');
-  whBox.style.marginTop = '10px';
-  whBox.style.wordBreak = 'break-all';
-  el('code', whUrl, whBox);
-  const whCopy = btn('Copy Webhook URL', so, async () => {
-    try { await navigator.clipboard.writeText(whUrl); whCopy.textContent = 'Copied! ✓'; setTimeout(() => { whCopy.textContent = 'Copy Webhook URL'; }, 2000); } catch {}
-  }, 'btn-outline-green');
-  whCopy.style.marginRight = '8px';
+  el('h2','Signed payment webhooks',so);
+  for(const method of D.gateways||[])el('p',location.origin+'/api/webhooks/'+method,so);
   btn('Sign out', so, () => signOut(true), 'btn-outline-green');
 }
 

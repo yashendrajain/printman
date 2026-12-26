@@ -1,8 +1,8 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const http=require('node:http'),{Duplex}=require('node:stream'),crypto=require('node:crypto');
 const sid=crypto.randomUUID(),key=crypto.randomUUID(),secret=crypto.randomBytes(32).toString('hex');
-Object.assign(process.env,{SUPABASE_URL:'https://mock.invalid',SUPABASE_SERVICE_KEY:'local-test',SESSION_SECRET:secret,CRON_SECRET:secret,
-  RAZORPAY_KEY_ID:'test',RAZORPAY_KEY_SECRET:secret,RAZORPAY_WEBHOOK_SECRET:secret,RAZORPAY_SHOP_ID:sid,UPSTASH_REDIS_REST_URL:''});
+Object.assign(process.env,{VERCEL_ENV:'preview',PRINTMAN_LIVE:'false',SUPABASE_URL:'https://mock.invalid',SUPABASE_SERVICE_KEY:'local-test',SESSION_SECRET:secret,CRON_SECRET:secret,
+  CASHFREE_MODE:'sandbox',CASHFREE_APP_ID:'test',CASHFREE_SECRET_KEY:secret,CASHFREE_SHOP_ID:sid,RAZORPAY_KEY_ID:'test',RAZORPAY_KEY_SECRET:secret,RAZORPAY_WEBHOOK_SECRET:secret,RAZORPAY_SHOP_ID:sid,UPSTASH_REDIS_REST_URL:''});
 const app=require('../api');
 function request(path,body,headers={}){
   return new Promise((resolve,reject)=>{
@@ -18,7 +18,7 @@ function request(path,body,headers={}){
   });
 }
 const shop={id:sid,slug:'test',owner_age:49,owner_name:'private',budget:20,active:true,bw_s:3,upi:'test@upi'};
-let order,removed,role='staff',attempts=[];
+let order,removed,role='staff',attempts=[],cfStatus='ACTIVE';
 global.fetch=async(input,options)=>{
   const url=new URL(input),path=url.pathname,method=options.method;
   const payload=options.body?JSON.parse(options.body):null;
@@ -28,6 +28,12 @@ global.fetch=async(input,options)=>{
   if(path.endsWith('/shops'))return result([shop]);
   if(path.endsWith('/pm_expired'))return result([{name:'expired'}]);
   if(path.endsWith('/object/prints')){removed=payload.prefixes;return result([])}
+  if(url.hostname==='sandbox.cashfree.com'){
+    assert.equal(options.headers['x-client-secret'],secret);
+    if(path.endsWith('/payments'))return result(attempts);
+    if(method==='GET')return result({order_id:order.gateway_id,order_currency:'INR',order_amount:3,order_status:cfStatus});
+    return result({...payload,order_status:'ACTIVE',payment_session_id:'session_mock'});
+  }
   if(path.endsWith('/payments'))return result({items:attempts});
   if(path.endsWith('/payments/pay_abc'))return result(attempts[0]);
   if(url.hostname==='api.razorpay.com')return result({id:'order_demo',currency:'INR',amount:300});
@@ -101,10 +107,12 @@ test('walk-in billing, bank review, cash confirmation and receipt privacy',async
   assert.equal((await request('saas/order/1',{paid:true,method:'cash'},headers)).status,403);
   assert.equal((await request('saas/sale',{...sale,method:'upi'},headers)).status,400);
   assert.equal((await request('saas/sale',sale,headers)).status,200);
-  assert.equal(order.total,54);assert.equal(order.direct_cost,19);
+  assert.equal(order.total,54);assert.equal(order.direct_cost,undefined);
   assert.equal((await request('saas/receipt/1',null,headers)).status,409);
+  assert.equal((await request('saas/order/1',{status:'Delivered'},headers)).status,409);
   assert.equal((await request('saas/order/1',{paid:true,method:'cash'},headers)).status,200);
   assert.equal((await request('saas/order/1',{paid:true,method:'cash'},headers)).status,409);
+  assert.equal(order.status,'Delivered');
   const r=await request('saas/receipt/1',null,headers);
   assert.equal(r.status,200);
   assert.equal(r.body.receipt.total,54);assert.equal(r.body.receipt.method,'cash');
@@ -115,10 +123,41 @@ test('walk-in billing, bank review, cash confirmation and receipt privacy',async
   assert.equal(order.paid,false);
   assert.equal((await request('track/'+key)).body.receipt,null);
 });
-test('duplex cost, binding and redaction',()=>{
-  const {printCost,receipt}=require('../lib/sales');
+test('receipt redaction',()=>{
+  const {receipt}=require('../lib/sales');
   const items=[{pages:3,copies:2,color:false,duplex:true,bind:'spiral',name:'confidential.pdf',amount:40}];
-  assert.equal(printCost(items,{paper:1,black:.5,spiral:3}),13);
-  assert.equal(printCost(items,{}),null);
   assert.ok(!JSON.stringify(receipt({paid:true,items},shop)).includes('confidential.pdf'));
+});
+test('Cashfree requires a signed event and matching provider capture',async()=>{
+  const headers={'idempotency-key':crypto.randomUUID()};
+  order=null;attempts=[];
+  const file={shopId:sid,id:crypto.randomUUID(),pages:1,type:'application/pdf',uploadedAt:Date.now()};
+  const body={name:'Test',shop:'test',phone:'9999999999',total:3,paymentMethod:'cashfree',items:[{copies:1,token:sign(file)}]};
+  assert.equal((await request('orders',body,headers)).status,200);
+  const checkout=await request('track/'+key+'/checkout',{});
+  assert.equal(checkout.body.paymentSessionId,'session_mock');assert.equal(checkout.body.mode,'sandbox');
+  const submit=utr=>request('track/'+key+'/utr',{utr});
+  assert.equal((await submit('123')).status,400);
+  const p={cf_payment_id:'456789',order_id:order.gateway_id,order_amount:3,payment_amount:3,payment_currency:'INR',
+    payment_status:'SUCCESS',is_captured:false,payment_group:'upi',bank_reference:'123456789012'};
+  attempts=[p];
+  assert.equal((await submit(p.bank_reference)).body.state,'pending');assert.equal(order.paid,false);
+  p.is_captured=true;
+  assert.equal((await submit('999999999999')).body.state,'mismatch');assert.equal(order.paid,false);
+  const event={type:'PAYMENT_SUCCESS_WEBHOOK',data:{order:{order_id:p.order_id},payment:{cf_payment_id:p.cf_payment_id}}};
+  const stamp=String(Date.now());
+  const sig=crypto.createHmac('sha256',secret).update(stamp+JSON.stringify(event)).digest('base64');
+  const send=(value=sig)=>request('webhooks/cashfree',event,{'x-webhook-timestamp':stamp,'x-webhook-signature':value});
+  assert.equal((await send('invalid')).status,401);
+  p.payment_amount=2;assert.equal((await send()).status,409);assert.equal(order.paid,false);
+  p.payment_amount=3;p.order_id='unrelated';
+  assert.equal((await send()).status,503);assert.equal(order.paid,false);
+  p.order_id=order.gateway_id;
+  assert.equal((await send()).status,503);assert.equal(order.paid,false);
+  cfStatus='PAID';
+  assert.equal((await send()).status,200);assert.equal(order.paid,true);
+  assert.equal((await send()).status,200);assert.equal(order.payment_id,'cf_456789');
+  order.paid=false;order.payment_id=null;
+  assert.equal((await submit(p.bank_reference)).body.state,'paid');
+  assert.equal(order.utr,p.bank_reference);
 });

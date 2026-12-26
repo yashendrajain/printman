@@ -84,7 +84,7 @@ function moneyText(n){
   return Number(n||0).toLocaleString('en-IN',{style:'currency',currency:'INR'});
 }
 function paymentName(m){
-  return ({cash:'Cash',counter:'Counter',upi:'UPI',razorpay:'Razorpay'})[m]||m;
+  return ({cash:'Cash',counter:'Counter',upi:'UPI',razorpay:'Razorpay',cashfree:'Cashfree'})[m]||m;
 }
 function renderReceipt(parent,receipt,link){
   const box=el('section',null,parent,'pm-receipt');

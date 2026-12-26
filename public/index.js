@@ -126,7 +126,7 @@ const ICO = {
 };
 
 async function api(u, body, signal) {
-  const limit=AbortSignal.timeout(u==='/verify'?45000:18000);
+  const limit=AbortSignal.timeout(u==='/verify'?45000:u.endsWith('/checkout')?30000:20000);
   signal=signal?AbortSignal.any([signal,limit]):limit;
   const r = await fetch('/api' + u, body ? {
     method: 'POST',
@@ -250,7 +250,6 @@ function renderHome(root) {
   el('li', `Price starting at ₹${S.bwS}/page`, ul);
   el('li', 'Paper quality: 70 GSM', ul);
   el('li', 'Single & double side prints', ul);
-  if(docOn)btn('Edit PDF & photos',db,openStudio,'btn-outline-green');
   if (docOn) btn('Upload Files', db, () => $('pick').click(), 'pri');
   else btn('Unavailable', db, () => toast('Documents printing is currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.docsArt, doc, 'svc-art');
@@ -550,10 +549,9 @@ function renderCheckout(root, bar) {
   pm.style.animationDelay = '110ms';
   el('h2', 'Choose payment method', pm);
   const pTiles = el('div', null, pm, 'tiles');
-  if (!S.upi&&payMethod==='upi') payMethod = 'counter';
   const methods = [];
   if(S.razorpay)methods.push(['razorpay',ICO.upi,'Razorpay','UPI, cards & more']);
-  if (S.upi) methods.push(['upi', ICO.upi, 'Shop UPI', 'Shop confirms receipt']);
+  if(S.cashfree)methods.unshift(['cashfree',ICO.upi,'Cashfree','UPI, cards & more']);
   methods.push(['counter', ICO.clock, 'Pay at Counter', 'Cash / QR on pickup']);
   methods.forEach(([val, ico, label, sub]) => {
     const b = el('button', null, pTiles, 'tile' + (payMethod === val ? ' on' : ''));
@@ -564,16 +562,12 @@ function renderCheckout(root, bar) {
     el('small', sub, tx);
     b.onclick = () => { payMethod = val; draw(); };
   });
-  if (payMethod === 'upi') {
-    el('small', 'Pay the exact amount and wait for confirmation from the shop.', pm).style.display = 'block';
-    pm.lastChild.style.marginTop = '8px';
-  }
-
+  if(payMethod!=='counter')el('small','Choose an available UPI app such as Google Pay, PhonePe or Paytm in secure checkout.',pm);
   // Fixed checkout bottom bar
   bar.hidden = false;
   const meta = el('div', null, bar, 'bar-checkout-meta');
   el('small', 'Pay using', meta);
-  el('b', payMethod==='razorpay'?'Razorpay':payMethod === 'upi' ? 'Shop UPI' : 'Pay at Counter', meta);
+  el('b', payMethod==='counter'?'Pay at Counter':paymentName(payMethod), meta);
 
   const place = el('button', null, bar, 'pri bar-place');
   place.type = 'button';
@@ -636,7 +630,7 @@ async function track() {
   try {
     const o = await api('/track/' + encodeURIComponent(k));
     if(seq!==trackSeq||location.hash.slice(1)!==k||gatewayOpen)return;
-    if(o.payment_method==='razorpay'&&o.checkoutStarted&&!o.paid&&o.status!=='Cancelled'&&!o.expired&&Date.now()-lastGatewayCheck>30000){
+    if(['cashfree','razorpay'].includes(o.payment_method)&&o.checkoutStarted&&!o.paid&&o.status!=='Cancelled'&&!o.expired&&Date.now()-lastGatewayCheck>30000){
       lastGatewayCheck=Date.now();
       try{
         const result=await api('/track/'+k+'/reconcile',{});
@@ -644,12 +638,12 @@ async function track() {
       }catch{/* Keep tracking available during transient upstream outages. */}
       if(seq!==trackSeq||location.hash.slice(1)!==k||gatewayOpen)return;
     }
-    const signature=JSON.stringify([o.payment_method==='upi'&&!o.paid?null:o.ahead,k,o.status,o.paid,o.utr,o.expired,showPaidDone]);
+    const signature=JSON.stringify([o.checkoutStarted,o.payment_method,k,o.status,o.paid,o.utr,o.expired,showPaidDone]);
     if(tracked===signature&&!showPaidDone){
       if(o.status!=='Cancelled'&&!(o.paid&&o.status==='Delivered'))timer=setTimeout(track,6000);
       return;
     }
-    if(o.paid||o.expired)document.querySelector('.pm-toast')?.remove();
+    if(o.paid)document.querySelector('.pm-toast')?.remove();
     if (o.shop) S.shop = o.shop;
     if (o.upi !== undefined) S.upi = o.upi;
     const payAmt = Number(o.pay_amount || o.total).toFixed(2);
@@ -676,9 +670,6 @@ async function track() {
 
       const pad = el('div', null, a, 'pad');
 
-      const tokenCard=el('div',null,pad,'pm-token');
-      el('strong','Token P'+String(o.no).padStart(3,'0'),tokenCard);
-      el('span',o.status==='New'&&o.expired?'Upload expired':o.status==='New'?(o.ahead==null?'Awaiting payment':o.ahead?o.ahead+' ahead':'Next to print'):o.status,tokenCard);
       if(o.receipt)renderReceipt(pad,o.receipt);
       // Animated Payment Successful interstitial before Order Status
       if (showPaidDone) {
@@ -698,16 +689,16 @@ async function track() {
       const s = el('section', null, pad, 'enter');
       const waitingUpi = isUpi && !o.paid && o.status !== 'Cancelled';
 
-      if(o.expired&&!o.paid&&o.status==='New'&&o.payment_method!=='razorpay'){
+      if(o.expired&&!o.paid&&o.status==='New'&&!['cashfree','razorpay'].includes(o.payment_method)){
         el('h2','Order #'+o.no+' · Upload expired',s);
         el('p','Contact the shop before paying or uploading again.',s);
-      }else if(o.payment_method==='razorpay'&&!o.paid&&o.status!=='Cancelled'){
+      }else if(['cashfree','razorpay'].includes(o.payment_method)&&!o.paid&&o.status!=='Cancelled'){
         el('h2','Order #'+o.no,s);
         el('p',S.shop+' · ₹'+payAmt,s);
         el('p','If you already paid, wait for confirmation before retrying.',s,'co-note');
-        if(!o.expired){const pay=btn('Pay ₹'+payAmt+' with Razorpay',s,()=>payOnline(k,o,pay),'pri')}
+        if(!o.expired){const pay=btn('Pay ₹'+payAmt+' with '+paymentName(o.payment_method),s,()=>payOnline(k,o,pay),'pri')}
         if(o.expired)el('p','Upload expired. Ask the shop for help if you were debited.',s);
-        const verify=btn('Check payment status',s,()=>checkGateway(k,verify),'btn-outline-green');
+        paymentControls(s,k,o);
       }else if (waitingUpi&&!o.expired) {
         // Remove underlying card when showing Razorpay-style payment gateway modal
         s.remove();
@@ -717,7 +708,7 @@ async function track() {
         const head = el('div', null, modal, 'pg-head');
         const htop = el('div', null, head, 'pg-head-top');
         el('span', 'Printman Pay • UPI', htop, 'pg-secure');
-        el('span','Token P'+String(o.no).padStart(3,'0'),htop,'pg-shop');
+        el('span','Order #'+o.no,htop,'pg-shop');
         el('div', S.shop || 'Print Store', head, 'pg-shop');
         const ar = el('div', null, head, 'pg-amt-row');
         el('div', '₹' + payAmt, ar, 'pg-amt');
@@ -746,29 +737,7 @@ async function track() {
           try{await navigator.clipboard.writeText(S.upi);toast('UPI ID copied')}catch{toast('Select the UPI ID to copy it.')}
         },'btn-outline-green');
         el('p','If declined, check your transaction history. If debited, do not pay again. Otherwise ask the shop to collect cash.',body,'co-note');
-        const listen = el('div', null, body, 'pg-listen');
-        el('span', null, listen, 'status-dot');
-        el('span', o.utr ? 'Reference sent. Waiting for shop confirmation…' : 'Waiting for shop confirmation…', listen);
-
-        const n = el('input', null, body);
-        n.id = 'utr';
-        n.placeholder = '12-digit UPI reference (UTR)';
-        n.inputMode = 'numeric';
-        n.maxLength = 12;
-        n.value = o.utr || '';
-        const er = el('p', '', body, 'err');
-        er.style.margin = '6px 0';
-        btn('Submit reference for review', body, async () => {
-          try {
-            await api(`/track/${encodeURIComponent(k)}/utr`, { utr: n.value });
-            n.blur();
-            document.activeElement.blur();
-            track();
-          } catch (x) {
-            er.textContent = x.message;
-          }
-        }, 'btn-outline-green').style.width = '100%';
-
+        paymentControls(body,k,o);
         el('div', 'A reference alone does not confirm payment.', modal, 'pg-foot');
       } else {
         const sp = el('div', null, s, 'status-pill');
@@ -798,7 +767,9 @@ async function track() {
     timer = setTimeout(track, (!o.paid && isUpi) ? 3500 : 10000);
     return;
   } catch (x) {
-    if(location.hash.slice(1)!==k)return;tracked='';$('app').textContent = x.message;
+    if(seq!==trackSeq||location.hash.slice(1)!==k)return;
+    if(!tracked)$('app').textContent='Reconnecting to your order…';
+    else toast('Status unavailable. Retrying shortly.');
   }
   timer = setTimeout(track, 10000);
 }

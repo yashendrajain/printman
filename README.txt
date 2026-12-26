@@ -37,7 +37,7 @@ POST /api/super/shops from a trusted server with the x-super-key header set to
 ADMIN_PASSWORD and JSON fields email, password, name and slug. Use a unique long
 password and a lowercase URL code. No browser registration is enabled.
 Owner manages profile, prices, expenses and manual payments. Staff can operate
-the print queue for their assigned shop. Set the role in shop_users as needed.
+print orders for their assigned shop. Set the role in shop_users as needed.
 Password reset remains a manual administrator workflow. Changing the stored
 password invalidates existing cookies.
 
@@ -74,24 +74,8 @@ purge. Use a dedicated bucket and test with a disposable upload before launch.
 
 3. PAYMENT SETUP
 
-Counter payment and direct shop UPI are available without Razorpay. UTR entry
-is a claim only. Confirm receipt in the bank before manually marking paid.
-For automatic direct UPI use a trusted server with a separate UPI_WEBHOOK_SECRET.
-POST /api/webhooks/upi with shop (slug), orderNo, exact amount in rupees and
-12-digit utr. Send x-webhook-signature as HMAC-SHA256 hex of the exact raw JSON
-body. Amount-only matching is disabled. Update old integrations before launch.
-
-Razorpay is opt-in for one merchant shop per deployment. Set RAZORPAY_SHOP_ID
-to that shop's UUID, RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to test credentials,
-and RAZORPAY_WEBHOOK_SECRET to a separate random value. Set automatic capture and
-subscribe to payment.captured and order.paid at https://YOUR-DOMAIN/api/webhooks/razorpay.
-Keep raw JSON intact through any proxy. Verify a test order, dismissal, retry,
-failed payment, duplicate webhook and captured payment before using live keys.
-Confirm payment and amount on both dashboards. Server verifies checkout HMAC
-and fetches the payment, or validates the signed capture event. An authorization
-alone is insufficient. No automated refunds, settlements to multiple shops or
-chargeback processing. Reconcile late captures and abandoned gateway orders in
-Razorpay before intervening. Never put payment secrets in public files.
+Use START-HERE.txt for Cashfree, Razorpay, counter payments, receipts and tests.
+The legacy third-party verification endpoint is disabled. Do not configure it.
 
 4. PERFORMANCE AND OPERATIONS
 

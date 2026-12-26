@@ -72,31 +72,94 @@ addEventListener('popstate',e=>{
   view=items.length&&['edit','pay'].includes(e.state?.view)?e.state.view:'home';draw(true);
 });
 let gatewayOpen=false;
-async function checkGateway(k,b){
-  if(b)b.disabled=true;
-  try{
-    const {state}=await api('/track/'+k+'/reconcile',{});
-    if(state!=='paid')toast(({failed:'Payment failed. Check your bank before retrying.',pending:'Payment is processing. Do not pay again.',unstarted:'No payment received yet.',review:'Contact the shop to review the payment.'})[state]);
-  }catch(e){toast(e.message)}
-  finally{if(b)b.disabled=false;tracked='';track()}
+const paymentMessages={
+  failed:'The bank reported a failed attempt. Check your bank history before trying again.',
+  pending:'The bank is processing this payment. Do not pay again. We will check automatically.',
+  unstarted:'No payment found for this order yet. If debited, wait and check again.',
+  review:'The provider needs further review. Contact the shop before paying again.',
+  mismatch:'The reference does not match the bank record for this order. Check the digits.',
+  manual:'Reference submitted for shop review. This older direct UPI order requires confirmation from the shop.',
+  paid:'Payment confirmed. Loading your receipt…'
+};
+function paymentControls(parent,k,o){
+  const legacy=o.payment_method==='upi';
+  const box=el('div',null,parent,'pm-payment-check');
+  const note=el('p',legacy?(o.utr?paymentMessages.manual:'Enter your UTR for shop review.'):'Already paid? Check the payment before retrying.',box);
+  note.setAttribute('role','status');
+  const form=el('form',null,box);
+  const label=el('label','UPI reference (UTR)',form);
+  const n=el('input',null,label);n.id='utr';n.inputMode='numeric';n.maxLength=12;
+  n.autocomplete='off';n.placeholder='12 digits from your payment app';n.value=o.utr||'';
+  n.oninput=()=>{n.value=n.value.replace(/\D/g,'')};
+  const submit=el('button',legacy?'Submit for review':'Verify UTR',form,'btn-outline-green');
+  submit.type='submit';
+  const verify=legacy?null:btn('Check payment status',box,()=>run(false),'btn-outline-green');
+  let busy=false;
+  form.onsubmit=e=>{e.preventDefault();return run(true)};
+  async function run(useRef){
+    if(busy)return;
+    if(useRef&&!/^\d{12}$/.test(n.value)){note.textContent='Enter all 12 digits.';n.focus();return}
+    busy=true;submit.disabled=true;if(verify)verify.disabled=true;
+    note.textContent=legacy?'Sending reference…':'Checking the payment provider…';
+    clearTimeout(timer);++trackSeq;lastGatewayCheck=Date.now();
+    try{
+      const {state}=await api('/track/'+k+(useRef?'/utr':'/reconcile'),useRef?{utr:n.value}:{});
+      note.textContent=paymentMessages[state]||paymentMessages.review;
+      if(state==='paid'){n.blur();tracked='';await track()}
+    }catch(e){
+      note.textContent=e.name==='TimeoutError'?'Check timed out. Retry the status check without paying again.':e.message;
+    }finally{
+      busy=false;submit.disabled=false;if(verify)verify.disabled=false;
+      if(location.hash.slice(1)===k&&box.isConnected){clearTimeout(timer);timer=setTimeout(track,5000)}
+    }
+  }
+}
+function loadGateway(cf){
+  if(cf?window.Cashfree:window.Razorpay)return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src=cf?'https://sdk.cashfree.com/js/v3/cashfree.js':'https://checkout.razorpay.com/v1/checkout.js';
+    const timeout=setTimeout(()=>{script.remove();reject(Error('Checkout timed out. Check status.'))},12000);
+    script.onload=()=>{clearTimeout(timeout);resolve()};
+    script.onerror=()=>{clearTimeout(timeout);reject(Error('Checkout could not load. Retry later.'))};
+    document.head.append(script);
+  });
 }
 async function payOnline(k,o,button){
-  button.disabled=true;gatewayOpen=true;clearTimeout(timer);
-  let finished=false;const done=(check=false)=>{if(finished)return;finished=true;gatewayOpen=false;button.disabled=false;tracked='';if(check)checkGateway(k,button);else track()};
+  if(gatewayOpen)return;
+  const cf=o.payment_method==='cashfree';
+  gatewayOpen=true;button.disabled=true;clearTimeout(timer);++trackSeq;
+  let finished=false;
+  const done=async(check=false)=>{
+    if(finished)return;
+    finished=true;clearTimeout(watchdog);
+    try{
+      if(check){
+        const {state}=await api('/track/'+k+'/reconcile',{});
+        if(state!=='paid')toast(paymentMessages[state]||paymentMessages.review);
+      }
+    }catch(e){toast('Checking payment again shortly. Do not pay twice.')}
+    finally{
+      gatewayOpen=false;button.disabled=false;tracked='';lastGatewayCheck=Date.now();track();
+    }
+  };
+  const watchdog=setTimeout(()=>done(true),180000);
   try{
-    if(!window.Razorpay)await new Promise((resolve,reject)=>{
-      const script=document.createElement('script');script.src='https://checkout.razorpay.com/v1/checkout.js';
-      const timeout=setTimeout(()=>reject(Error('Checkout timed out. Retry.')),12000);
-      script.onload=()=>{clearTimeout(timeout);resolve()};script.onerror=()=>reject(Error('Checkout could not load. Retry.'));
-      document.head.append(script);
-    });
+    await loadGateway(cf);
     const config=await api('/track/'+k+'/checkout',{});
-    const checkout=new Razorpay({...config,name:o.shop,description:'Print order #'+o.no,theme:{color:'#268018'},
+    if(location.hash.slice(1)!==k||finished)return done();
+    if(cf){
+      const checkout=window.Cashfree({mode:config.mode});
+      const result=await checkout.checkout({paymentSessionId:config.paymentSessionId,redirectTarget:'_modal'});
+      if(result?.error)toast('Checkout closed. Checking payment status.');
+      return done(true);
+    }
+    const checkout=new window.Razorpay({...config,name:o.shop,description:'Print order #'+o.no,theme:{color:'#268018'},
       modal:{ondismiss:()=>done(true)},handler:async result=>{
         try{await api('/track/'+k+'/confirm',result)}catch{return done(true)}
         done();
       }});
-    checkout.on('payment.failed',()=>toast('Payment failed. Check the bank response before retrying.'));
+    checkout.on('payment.failed',()=>toast(paymentMessages.failed));
     checkout.open();
   }catch(e){toast(e.message);done()}
 }

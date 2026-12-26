@@ -9,13 +9,12 @@ async function test(n,script){
  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.remove()};
  w.Response=Response;w.AbortSignal=AbortSignal;w.scrollTo=()=>{};w.matchMedia=()=>({matches:true});
  w.fetch=async u=>Response.json(u.endsWith('/settings')?shop:u.endsWith('/me')?{shop}:{shop,stats:{},orders:[],expenses:[],customers:[],role:'owner'});
- const code=read('ui.js')+'\n'+(n==='index'?read('customer.js')+'\n'+read('studio.js'):read('counter.js'))+'\n'+read(n+'.js');
+ const code=read('ui.js')+'\n'+(n==='index'?read('customer.js'):read('counter.js'))+'\n'+read(n+'.js');
  await w.eval(code+'\n;(async()=>{await new Promise(r=>setTimeout(r,20));'+script+'})()');
  doc.window.close();
 }
 (async()=>{
 await test('index',`
-openStudio();document.querySelector('dialog').close();
 const choose=document.querySelector('select');choose.value='gu';choose.onchange();
 if(!document.body.textContent.includes('ફાઇલ અપલોડ કરો')||!document.querySelector('.pm-address').href.includes('Block'))throw Error('Language or address');
 items=[{c:document.createElement('canvas'),name:'file.jpg',pages:1,copies:1,bind:'none',expiresAt:Date.now()+60000}];view='edit';draw();
@@ -26,6 +25,14 @@ payMethod='razorpay';who={name:'Test',phone:'1234567890'};
 window.fetch=async u=>Response.json(u==='/api/orders'?{key:'11111111-1111-4111-8111-111111111111'}:{payment_method:'razorpay',no:12,shop:'Test',total:3,paid:false,status:'New'});
 await document.querySelector('.bar-place').onclick();
 if($('app').inert||!$('app').textContent.includes('with Razorpay'))throw Error('Checkout inactive');
+const ref=document.querySelector('#utr'),form=ref.form;
+ref.value='123456789012';
+window.fetch=async()=>Response.json({state:'pending'});
+await form.onsubmit({preventDefault(){}});
+if(form.querySelector('button').disabled||!document.body.textContent.includes('processing'))throw Error('Stuck UTR');
+window.fetch=async()=>{throw Error('Network unavailable')};
+await form.onsubmit({preventDefault(){}});
+if(form.querySelector('button').disabled||!document.body.textContent.includes('Network unavailable'))throw Error('Stuck network');
 window.fetch=async()=>Response.json({payment_method:'razorpay',no:12,shop:'Test',total:3,paid:true,status:'New'});
 await track();
 if(!$('app').textContent.includes('ચુકવણી સફળ થઈ!'))throw Error('Payment confirmation');
@@ -40,9 +47,10 @@ if(document.querySelector('textarea').value!=='Block 12')throw Error('Address');
 stage='dashboard';tab='Settings';await loadDashboard();
 if(document.querySelector('textarea').value!=='Block 12')throw Error('Settings');
 for(tab of ['Dashboard','Orders','Customers','QR'])render();
-D.costs={black:.2,paper:.5,colour:2};D.stats={inc:100,exp:25,direct:15};
 quickSale();if(!document.querySelector('.pm-line'))throw Error('Sale form');document.querySelector('dialog').close();
-profitPanel();if(!document.querySelector('dialog').textContent.includes('60.00'))throw Error('Profit');document.querySelector('dialog').close();
 collect({no:55,total:6,name:'Test'});if(document.querySelector('dialog select').value!=='cash')throw Error('Cash');document.querySelector('dialog').close();
+tab='Orders';D.orders=[{no:42,name:'Test',status:'Delivered',paid:true,payment_method:'cash',total:20,items:[{name:'abc',copies:1,pages:2,uploadedAt:Date.now()}],at:new Date()}];render();
+if([...document.querySelectorAll('.ord-card button')].map(b=>b.textContent).join(',')!=='Receipt')throw Error('Unexpected completed actions');
+if(document.body.textContent.includes('Token board'))throw Error('Board still present');
 console.log('admin OK');`)
 })().catch(e=>{console.error(e);process.exit(1)})

@@ -12,7 +12,6 @@ const {
   SUPABASE_SERVICE_KEY: KEY,
   ADMIN_PASSWORD: SUPER_PASS,
   SESSION_SECRET,
-  UPI_WEBHOOK_SECRET,
   CRON_SECRET
 } = process.env;
 
@@ -167,13 +166,13 @@ app.get('/api/cleanup', h(async (q, r) => {
 app.get('/api/settings', h(async (q, r) => {
   const shop = await getShopBySlug(q.query.shop);
   const {owner_name,owner_age,budget,id,...safe}=publicShop(shop);
-  r.set('Cache-Control','public,max-age=5,stale-while-revalidate=25').json({...safe,razorpay:gateway.enabled(id)});
+  r.set('Cache-Control','public,max-age=5,stale-while-revalidate=25').json({...safe,razorpay:gateway.enabled(id),cashfree:gateway.enabled(id,'cashfree')});
 }));
 
 app.get('/api/shop/:slug/settings', h(async (q, r) => {
   const shop = await getShopBySlug(q.params.slug);
   const {owner_name,owner_age,budget,id,...safe}=publicShop(shop);
-  r.set('Cache-Control','public,max-age=5,stale-while-revalidate=25').json({...safe,razorpay:gateway.enabled(id)});
+  r.set('Cache-Control','public,max-age=5,stale-while-revalidate=25').json({...safe,razorpay:gateway.enabled(id),cashfree:gateway.enabled(id,'cashfree')});
 }));
 
 app.post('/api/upload-url', h(async (q, r) => {
@@ -222,7 +221,7 @@ app.post('/api/orders', h(async (q, r) => {
   const { name, phone, items, total, shop: shopSlug, paymentMethod } = q.body || {};
   const shop = await getShopBySlug(shopSlug);
   const chosenMethod=paymentMethod;
-  if(!['upi','counter','razorpay'].includes(chosenMethod)||(chosenMethod==='upi'&&!shop.upi)||(chosenMethod==='razorpay'&&!gateway.enabled(shop.id)))throw bad('Select an available payment method.');
+  if(chosenMethod!=='counter'&&!gateway.enabled(shop.id,chosenMethod))throw bad('Select an available payment method.');
   const request_id=q.get('Idempotency-Key');
   if(!uuid.test(request_id))throw bad('Missing order request ID.');
   const request_hash=crypto.createHash('sha256').update(JSON.stringify(q.body)).digest('hex');
@@ -280,7 +279,7 @@ app.post('/api/orders', h(async (q, r) => {
 
   if(chosenMethod!=='counter'&&sum<1)throw bad('Use counter payment for totals below ₹1.');
   const ins=await sb.from('orders').insert({shop_id:shop.id,name:cleanName,phone,items:list,total:sum,
-    direct_cost:sales.printCost(list,shop.costs),pay_amount:sum,payment_method:chosenMethod,payee:shop.upi,request_id,request_hash}).select('key,no').single();
+    pay_amount:sum,payment_method:chosenMethod,payee:shop.upi,request_id,request_hash}).select('key,no').single();
   if(ins.error?.code==='23505'&&await replay())return;
   const o=ok(ins);
   r.json({ key: o.key, no: o.no });
@@ -311,52 +310,8 @@ app.get('/api/track/:k', h(async (q, r) => {
       upiQr = await cached('upi:'+crypto.createHash('sha256').update(upiUrl).digest('hex'),()=>QR.toDataURL(upiUrl, { width: 420, margin: 2, color: { dark: '#1c1c1c', light: '#ffffff' } }));
     }
   }
-  const ahead=!expired&&status==='New'&&(paid||payment_method!=='razorpay')?ok(await sb.rpc('pm_ahead',{sid:shop_id,ticket:no})):null;
-  r.json({ no, status, total, pay_amount, payment_method, expired, paid, ahead,receipt:sales.receipt(o,seller),
+  r.json({ no, status, total, pay_amount, payment_method, expired, paid, receipt:sales.receipt(o,seller),
     checkoutStarted:!!o.gateway_id,utr:paid?utr:o.submitted_utr, shop: shopName, upi, upiUrl, upiQr });
-}));
-
-// Signed UPI verification webhook (compatible with UPILerify / IMAP listeners / notification listeners)
-// Header: x-webhook-signature = HMAC-SHA256 hex of raw JSON body using UPI_WEBHOOK_SECRET
-app.post('/api/webhooks/upi', h(async (q, r) => {
-  const secret = UPI_WEBHOOK_SECRET;
-  if (!secret || secret.length < 10) throw bad('Webhook secret not configured on server.', 503);
-  const sig = String(q.get('x-webhook-signature') || '').trim();
-  const raw=q.rawBody; if(!raw)throw bad('Missing raw body.');
-  const expected = crypto.createHmac('sha256', secret).update(raw).digest('hex');
-  if (!sig || !same(sig, expected)) throw bad('Invalid webhook signature.', 401);
-
-  const utr = String(q.body?.utr || '').trim();
-  const amount = Number(q.body?.amount);
-  const orderNo = q.body?.orderNo ? Number(q.body.orderNo) : null;
-  const shopSlug = q.body?.shop ? String(q.body.shop).trim().toLowerCase() : null;
-  if (!/^\d{12}$/.test(utr) || !Number.isFinite(amount) || amount <= 0) {
-    throw bad('Provide a valid 12-digit utr and positive amount.');
-  }
-
-  if(!shopSlug||!Number.isSafeInteger(orderNo))throw bad('Shop and order number required.');
-  const shop=await getShopBySlug(shopSlug);
-  const match=ok(await sb.from('orders').select('*').eq('shop_id',shop.id).eq('no',orderNo).eq('payment_method','upi').neq('status','Cancelled').maybeSingle());
-  if(!match||Number(match.pay_amount)!==amount)throw bad('Order mismatch.',409);
-  if(match.paid&&match.utr===utr)return r.json({ok:true});
-  const {data,error}=await sb.from('orders').update({paid:true,paid_at:new Date().toISOString(),utr})
-    .eq('no',orderNo).eq('paid',false).neq('status','Cancelled').select('no').maybeSingle();
-  if(!data&&!error)throw bad('Order changed.',409);
-  if (error) {
-    if (error.code === '23505') throw bad('UTR already verified for another order.', 409);
-    throw error;
-  }
-  r.json({ ok: true, orderNo: match.no, status: 'verified', amount });
-}));
-
-app.post('/api/track/:k/utr', h(async (q, r) => {
-  const o = await findOrderByKey(q.params.k);
-  const utr = String(q.body.utr);
-  if (!/^\d{12}$/.test(utr)) throw bad('Enter the 12-digit UPI reference number.');
-  if (o.payment_method!=='upi'||o.paid || o.status === 'Cancelled') throw bad('This order does not need payment.');
-  const { error } = await sb.from('orders').update({ submitted_utr:utr }).eq('no', o.no).eq('paid',false);
-  if (error) throw error.code === '23505' ? bad('That reference number is already used.') : error;
-  r.json({});
 }));
 
 // ── Shopkeeper Auth (NO public sign-up) ──
@@ -418,7 +373,7 @@ const auth = h(async (q, r, next) => {
   }
   const user=ok(await sb.from('shop_users').select('role,email,password_hash,shops!inner(*)').eq('id',data.uid).eq('shop_id',data.sid).maybeSingle());
   if(!user?.shops.active||!user.password_hash||!same(data.version,mac(user.password_hash))||user.email==='demo@printman.in'||!['owner','staff'].includes(user.role))throw bad('Access denied.',403);
-  if(user.role!=='owner'&&!/^\/api\/saas\/(me|dashboard|queue|file\/[^/]+\/[^/]+|order\/\d+)$/.test(q.path))throw bad('Owner access required.',403);
+  if(user.role!=='owner'&&!/^\/api\/saas\/(me|dashboard|receipt\/\d+|file\/[^/]+\/[^/]+|order\/\d+)$/.test(q.path))throw bad('Owner access required.',403);
   q.auth={...data,role:user.role,shop:user.shops};
   next();
 });
@@ -473,9 +428,6 @@ app.post('/api/saas/onboarding', auth, h(async (q, r) => {
   r.json({ shop: publicShop(updated) });
 }));
 
-app.get('/api/saas/queue',auth,h(async(q,r)=>{
-  r.json({queue:ok(await sb.rpc('pm_queue',{sid:q.auth.sid}))});
-}));
 app.get('/api/saas/dashboard', auth, h(async (q, r) => {
   const shop = q.auth.shop;
   const owner=q.auth.role==='owner';
@@ -484,11 +436,11 @@ app.get('/api/saas/dashboard', auth, h(async (q, r) => {
   const kind=owner&&['expenses','customers'].includes(q.query.kind)?q.query.kind:'orders';
   const term=String(q.query.term||'').trim().slice(0,80);
   const rows=async k=>ok(await sb.rpc('pm_page',{sid:shop.id,kind:k,term:k===kind?term:'',skip_rows:k===kind?page*25:0}));
-  const [queue,orders,customers,expenses,stats]=await Promise.all([sb.rpc('pm_queue',{sid:shop.id}).then(ok),rows('orders'),owner?rows('customers'):[],owner?rows('expenses'):[],owner?sb.rpc('pm_stats',{sid:shop.id}).then(ok):{}]);
+  const [orders,customers,expenses,stats]=await Promise.all([rows('orders'),owner?rows('customers'):[],owner?rows('expenses'):[],owner?sb.rpc('pm_stats',{sid:shop.id}).then(ok):{}]);
   const more=({orders,customers,expenses})[kind].length>25;
   const shopUrl = `${origin}/?shop=${encodeURIComponent(shop.slug)}`;
   const qr = await cached('qr:'+shopUrl,()=>QR.toDataURL(shopUrl, { width: 640, margin: 2, color: { dark: '#1c1c1c', light: '#ffffff' } }));
-  r.json({ shop: publicShop(shop), orders:orders.slice(0,25), expenses:expenses.slice(0,25), customers:customers.slice(0,25), shopUrl, qr,stats,queue,gatewayReady:gateway.enabled(shop.id),costs:owner?shop.costs:undefined,more,page,role:q.auth.role });
+  r.json({ shop: publicShop(shop), orders:orders.slice(0,25), expenses:expenses.slice(0,25), customers:customers.slice(0,25), shopUrl, qr,stats,gateways:['cashfree','razorpay'].filter(m=>gateway.enabled(shop.id,m)),more,page,role:q.auth.role });
 }));
 
 app.get('/api/saas/file/:no/:id', auth, h(async (q, r) => {
@@ -497,7 +449,7 @@ app.get('/api/saas/file/:no/:id', auth, h(async (q, r) => {
   if (!Number.isInteger(no) || !uuid.test(fileId)) throw bad('Bad file request.');
   const o = ok(await sb.from('orders').select('no,shop_id,items,at,status,payment_method,paid').eq('no', no).eq('shop_id', q.auth.sid).maybeSingle());
   if (!o) throw bad('Order not found for your shop.', 404);
-  if(['Delivered','Cancelled'].includes(o.status)||(!o.paid&&o.payment_method==='razorpay'))throw bad('File unavailable.',403);
+  if(['Delivered','Cancelled'].includes(o.status)||(!o.paid&&gateway.hosted(o.payment_method)))throw bad('File unavailable.',403);
   const item = (o.items || []).find(i => i.id === fileId);
   if (!item) throw bad('File not found in this order.', 404);
   const objectPath = item.path || `${q.auth.sid}/${fileId}`;
@@ -521,13 +473,14 @@ app.post('/api/saas/order/:no', auth, h(async (q, r) => {
   if(paid===true&&o.status==='New'&&!o.manual&&o.items?.some(i=>Date.now()>=(i.uploadedAt||Date.parse(o.at))+FILE_TTL_MS))
     throw bad('Upload expired. Check the print job before collecting payment.',409);
   if(status===undefined&&paid===undefined)throw bad('Missing update.');
-  if(paid!==undefined&&(q.auth.role!=='owner'||(o.payment_method==='razorpay'&&o.gateway_id)||paid!==true||status!==undefined))throw bad('Invalid payment update.',403);
-  if(o.payment_method==='razorpay'&&!o.paid&&status!==undefined&&(status!=='Cancelled'||o.gateway_id))throw bad('Check gateway payment first.',409);
+  if(paid!==undefined&&(q.auth.role!=='owner'||(gateway.hosted(o.payment_method)&&o.gateway_id)||paid!==true||status!==undefined))throw bad('Invalid payment update.',403);
+  if(gateway.hosted(o.payment_method)&&!o.paid&&status!==undefined&&(status!=='Cancelled'||o.gateway_id))throw bad('Check gateway payment first.',409);
   const u = {};
   if (status !== undefined) {
     if (!['New', 'Printing', 'Ready', 'Delivered', 'Cancelled'].includes(status)) throw bad('Bad status.');
     if (['Delivered', 'Cancelled'].includes(o.status)) throw bad('This order is closed.');
-    if (status === 'Cancelled' && o.paid) throw bad('Refund and mark unpaid before cancelling.');
+    if(status==='Delivered'&&!o.paid)throw bad('Receive payment before completing the order.',409);
+    if(status==='Cancelled'&&o.paid)throw bad('Paid orders cannot be cancelled here.',409);
     u.status = status;
   }
   if (paid !== undefined) {
@@ -542,17 +495,18 @@ app.post('/api/saas/order/:no', auth, h(async (q, r) => {
     u.payment_method=method;
     u.received_by=q.auth.uid;
     u.submitted_utr=null;
+    if(q.body.complete===true||o.manual)u.status='Delivered';
     u.paid=true;
     u.paid_at = paid ? new Date().toISOString() : null;
   }
   let change=sb.from('orders').update(u).eq('no',o.no).eq('shop_id',q.auth.sid).eq('paid',o.paid).eq('status',o.status);
-  if(o.payment_method==='razorpay'&&(status==='Cancelled'||paid))change=change.is('gateway_id',null);
+  if(gateway.hosted(o.payment_method)&&(status==='Cancelled'||paid))change=change.is('gateway_id',null);
   const written=await change.select('no').maybeSingle();
   if(written.error?.code==='23505')throw bad('This reference was used on another order.',409);
   if(!ok(written))throw bad('Refresh order.',409);
   if (!o.manual&&['Delivered', 'Cancelled'].includes(u.status)) {
     const paths = (o.items || []).map(i => i.path || `${q.auth.sid}/${i.id}`);
-    if (paths.length) await files().remove(paths);
+    if(paths.length)try{ok(await files().remove(paths))}catch{console.warn(JSON.stringify({event:'cleanup_retry_scheduled'}))}
   }
   r.json({});
 }));
