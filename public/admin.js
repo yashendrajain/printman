@@ -111,7 +111,7 @@ function changeTab(key){
 function menu(){
   if(stage==='dashboard')commands(Object.fromEntries((D.role==='staff'?['Orders']:['Dashboard','Orders','Customers','QR','Settings']).map(k=>[k,()=>changeTab(k)])));
 }
-shortcut(menu);
+// Keyboard shortcuts disabled
 function searchPage(input,set){
   const search=debounce(()=>{if(input.isConnected)loadDashboard(true).catch(e=>toast(e.message))});
   input.oninput=()=>{++revision;set(input.value);page=0;search()};
@@ -161,10 +161,15 @@ async function directPrint(orderNo, i, openTabOnly = false) {
     }
   } else {
     const src = await PDFDocument.load(bytes);
+    const totalP = src.getPageCount();
+    const fromIdx = Math.max(0, Math.min(totalP - 1, (Number(i.pageFrom) || 1) - 1));
+    const toIdx = Math.max(fromIdx, Math.min(totalP - 1, (Number(i.pageTo) || totalP) - 1));
+    const rangeIndices = [];
+    for (let p = fromIdx; p <= toIdx; p++) rangeIndices.push(p);
     for (let c = 0; c < i.copies; c++) {
-      const copied = await out.copyPages(src, src.getPageIndices());
+      const copied = await out.copyPages(src, rangeIndices);
       copied.forEach(p => out.addPage(p));
-      if (i.duplex && src.getPageCount() % 2 && c < i.copies - 1) out.addPage();
+      if (i.duplex && rangeIndices.length % 2 && c < i.copies - 1) out.addPage();
     }
   }
   const blobUrl = URL.createObjectURL(new Blob([await out.save()], { type: 'application/pdf' }));
@@ -499,7 +504,8 @@ function renderOrdersTab(v) {
 
       (o.items || []).forEach(i => {
         const ir = el('div', null, c, 'ord-item');
-        el('div', `${i.name} — ${i.pages} pg × ${i.copies} • ${i.color ? 'COLOUR' : 'B & W'} • ${i.duplex ? 'BOTH SIDES' : 'ONE SIDE'} • ${i.land ? 'Landscape' : 'Portrait'}${i.bind && i.bind !== 'none' ? ' • ' + i.bind : ''}`, ir, 'ord-item-info');
+        const rangeTxt = i.totalPages && (i.pageFrom > 1 || i.pageTo < i.totalPages) ? ` (pages ${i.pageFrom}–${i.pageTo} of ${i.totalPages})` : '';
+        el('div', `${i.name} — ${i.pages} pg${rangeTxt} × ${i.copies} • ${i.color ? 'COLOUR' : 'B & W'} • ${i.duplex ? 'BOTH SIDES' : 'ONE SIDE'} • ${i.land ? 'Landscape' : 'Portrait'}${i.bind && i.bind !== 'none' ? ' • ' + i.bind : ''}`, ir, 'ord-item-info');
         if(Date.now()>=(i.uploadedAt||Date.parse(o.at))+900000)el('small','File expired',ir);
         else if (!done&&!(o.payment_method==='razorpay'&&!o.paid)) {
           const actions = el('div', null, ir);
@@ -659,6 +665,29 @@ function renderSettingsTab(v) {
     budget: Number(inp.budget.value)
   }), 'Shop settings saved!'), 'pri');
   save.style.marginTop = '14px';
+
+  // Persistent Enable / Disable Services card
+  const svcCard = el('section', null, v);
+  el('h2', 'Shop services (on / off)', svcCard);
+  el('small', 'Turn services on or off manually. Your choice stays saved until you change it.', svcCard);
+  const svcs = s.services || { docs: true, passport: false, photos: true };
+  const svcState = { docs: svcs.docs !== false, passport: !!svcs.passport, photos: svcs.photos !== false };
+  [
+    ['docs', 'Documents printing'],
+    ['passport', 'Passport photos'],
+    ['photos', 'Photos printing']
+  ].forEach(([key, label]) => {
+    const row = el('div', null, svcCard, 'ord-item');
+    row.style.flexWrap = 'nowrap';
+    const lbl = el('strong', label, row);
+    lbl.style.flex = '1';
+    const tg = btn(svcState[key] ? 'Enabled' : 'Disabled', row, () => {
+      svcState[key] = !svcState[key];
+      act(() => api('/saas/settings', { services: svcState }), `${label} ${svcState[key] ? 'enabled' : 'disabled'}!`);
+    }, svcState[key] ? 'pri' : 'btn-outline-green');
+    tg.style.padding = '7px 14px';
+    tg.style.fontSize = '0.82rem';
+  });
 
   // Expenses
   const ex = el('section', null, v);

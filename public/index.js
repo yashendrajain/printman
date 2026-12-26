@@ -139,12 +139,16 @@ async function api(u, body, signal) {
   return j;
 }
 
+function selectedPages(i) {
+  if (i.pageFrom && i.pageTo && i.pageTo >= i.pageFrom) return i.pageTo - i.pageFrom + 1;
+  return i.pages;
+}
 function cost(i) {
-  const one = i.color ? S.coS : S.bwS, two = i.color ? S.coD : S.bwD, p = i.pages;
+  const one = i.color ? S.coS : S.bwS, two = i.color ? S.coD : S.bwD, p = selectedPages(i);
   return Math.round(((i.duplex ? Math.floor(p / 2) * two + (p % 2) * one : p * one) + (S[i.bind] || 0)) * i.copies * 100) / 100;
 }
 const total = () => Math.round(items.reduce((a, i) => a + cost(i), 0) * 100) / 100;
-const totalPages = () => items.reduce((n, i) => n + i.pages * i.copies, 0);
+const totalPages = () => items.reduce((n, i) => n + selectedPages(i) * i.copies, 0);
 
 async function prepare(f) {
   const c = el('canvas', null, null, 'prev');
@@ -189,7 +193,7 @@ async function handleFiles(fileList) {
       const r = await fetch(u.url, { method: 'PUT', headers: { 'Content-Type': blob.type }, body: blob, signal: AbortSignal.any([ctrl.signal,AbortSignal.timeout(90000)]) });
       if (!r.ok) throw Error('Upload failed.');
       const v = await api('/verify', { id: u.id, name: f.name, shop: SHOP_SLUG || S.slug }, ctrl.signal);
-      items=[...items,{ ...v, name: f.name, c, thumb, copies: 1, color: false, duplex: false, land: c.width > c.height, bind: 'none' }];
+      items=[...items,{ ...v, totalPages: v.pages, pageFrom: 1, pageTo: v.pages, name: f.name, c, thumb, copies: 1, color: false, duplex: false, land: c.width > c.height, bind: 'none' }];
     } catch (x) {
       if (!ctrl.signal.aborted) msg = f.name + ': ' + (x.message || 'Could not read this file.');
     }
@@ -212,12 +216,6 @@ function renderHome(root) {
   // Hero banner
   const hero = el('div', null, root, 'hero');
   const top = el('div', null, hero, 'hero-top');
-  const backB = el('button', null, top, 'icon-btn');
-  backB.type = 'button';
-  backB.setAttribute('aria-label', 'Home');
-  svgEl(ICO.back, backB);
-  backB.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
-
   language(top);
   const shareB = el('button', null, top, 'icon-btn');
   shareB.type = 'button';
@@ -240,40 +238,50 @@ function renderHome(root) {
   pickup(pad);
   if(items.length)btn('Resume order ('+items.length+')',pad,()=>{view='edit';draw()},'pri');
   if(!ready)btn('Retry loading shop',pad,()=>location.reload(),'pri');
-  // Documents Card (Active)
-  const doc = el('div', null, pad, 'svc-card active enter');
+  const svcs = S.services || { docs: true, passport: false, photos: true };
+
+  // Documents Card
+  const docOn = svcs.docs !== false;
+  const doc = el('div', null, pad, 'svc-card ' + (docOn ? 'active' : 'muted') + ' enter');
+  if (!docOn) el('span', 'Unavailable', doc, 'svc-badge');
   const db = el('div', null, doc, 'svc-body');
   el('h2', 'Documents', db);
   const ul = el('ul', null, db, 'svc-list');
   el('li', `Price starting at ₹${S.bwS}/page`, ul);
   el('li', 'Paper quality: 70 GSM', ul);
   el('li', 'Single & double side prints', ul);
-  btn('Upload Files', db, () => $('pick').click(), 'pri');
+  if (docOn) btn('Upload Files', db, () => $('pick').click(), 'pri');
+  else btn('Unavailable', db, () => toast('Documents printing is currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.docsArt, doc, 'svc-art');
 
-  // Passport Photos Card (Badge)
-  const pp = el('div', null, pad, 'svc-card muted enter');
+  // Passport Photos Card (controlled by shop owner in Settings)
+  const ppOn = !!svcs.passport;
+  const pp = el('div', null, pad, 'svc-card ' + (ppOn ? 'active' : 'muted') + ' enter');
   pp.style.animationDelay = '60ms';
-  el('span', 'Coming\nSoon', pp, 'svc-badge').style.whiteSpace = 'pre-line';
+  if (!ppOn) el('span', 'Unavailable', pp, 'svc-badge');
   const ppb = el('div', null, pp, 'svc-body');
   el('h2', 'Passport photos', ppb);
   const pul = el('ul', null, ppb, 'svc-list');
   el('li', 'Printed on glossy photo paper', pul);
   el('li', 'Photo sets available: 8, 16, 32', pul);
   el('li', 'Paper quality 210 GSM', pul);
-  btn('Notify', ppb, () => { msg = 'Passport photos are coming soon at the counter.'; draw(); }, 'btn-outline-green');
+  if (ppOn) btn('Upload Photo', ppb, () => $('pickPhoto').click(), 'pri');
+  else btn('Unavailable', ppb, () => toast('Passport photos are currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.passportArt, pp, 'svc-art');
 
-  // Photos Card (Active for photo uploads!)
-  const ph = el('div', null, pad, 'svc-card active enter');
+  // Photos Card (controlled by shop owner in Settings)
+  const phOn = svcs.photos !== false;
+  const ph = el('div', null, pad, 'svc-card ' + (phOn ? 'active' : 'muted') + ' enter');
   ph.style.animationDelay = '110ms';
+  if (!phOn) el('span', 'Unavailable', ph, 'svc-badge');
   const phb = el('div', null, ph, 'svc-body');
   el('h2', 'Photos', phb);
   const phul = el('ul', null, phb, 'svc-list');
   el('li', 'JPG, PNG & mobile camera photos', phul);
   el('li', 'Auto portrait / landscape fit', phul);
   el('li', 'Colour or B&W options', phul);
-  btn('Upload Photos', phb, () => $('pickPhoto').click(), 'btn-outline-green');
+  if (phOn) btn('Upload Photos', phb, () => $('pickPhoto').click(), 'btn-outline-green');
+  else btn('Unavailable', phb, () => toast('Photo printing is currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.photosArt, ph, 'svc-art');
 
   // Bento Trust Row
@@ -353,16 +361,51 @@ function renderEdit(root, bar) {
     el('div', i.name, wrap, 'file-chip-name');
 
     // Copies card with green stepper
+    const maxP = i.totalPages || i.pages;
+    const selP = selectedPages(i);
     const cc = el('section', null, wrap, 'copies-card');
     const cl = el('div', null, cc);
     el('div', 'Number of copies', cl, 'copies-title');
-    el('small', `File ${idx + 1} (${i.pages} ${i.pages === 1 ? 'page' : 'pages'})`, cl);
+    el('small', `File ${idx + 1} (${selP}${maxP > 1 && selP !== maxP ? ' of ' + maxP : ''} ${selP === 1 ? 'page' : 'pages'})`, cl);
     const st = el('div', null, cc, 'stepper');
     const mB = btn('−', st, () => { if (i.copies > 1) { i.copies--; draw(); } });
     mB.disabled = i.copies < 2;
     el('span', String(i.copies), st);
     const pB = btn('+', st, () => { if (i.copies < 100) { i.copies++; draw(); } });
     pB.disabled = i.copies > 99;
+
+    // PDF Page Range selector (for multi-page PDFs)
+    if (maxP > 1) {
+      const pr = el('section', null, wrap);
+      el('div', 'Pages to print', pr, 'opt-label');
+      const isCustom = (i.pageFrom || 1) > 1 || (i.pageTo || maxP) < maxP;
+      const prTiles = el('div', null, pr, 'tiles');
+      const allB = btn(`All pages (1–${maxP})`, prTiles, () => { i.pageFrom = 1; i.pageTo = maxP; draw(); }, 'tile compact' + (!isCustom ? ' on' : ''));
+      const cusB = btn('Custom range', prTiles, () => {
+        if (!isCustom) { i.pageFrom = 1; i.pageTo = Math.min(maxP, maxP); }
+        const fromInp = pr.querySelector('.pg-from');
+        if (fromInp) fromInp.focus();
+      }, 'tile compact' + (isCustom ? ' on' : ''));
+      allB.type = 'button'; cusB.type = 'button';
+
+      const rng = el('div', null, pr, 'form-grid two');
+      rng.style.marginTop = '10px';
+      const lf = el('label', 'From page', rng);
+      const nf = el('input', null, lf);
+      nf.className = 'pg-from'; nf.type = 'number'; nf.min = 1; nf.max = maxP; nf.value = i.pageFrom || 1;
+      const lt = el('label', 'To page', rng);
+      const nt = el('input', null, lt);
+      nt.type = 'number'; nt.min = 1; nt.max = maxP; nt.value = i.pageTo || maxP;
+      const applyRange = () => {
+        let f = Math.max(1, Math.min(maxP, Math.floor(Number(nf.value) || 1)));
+        let t = Math.max(f, Math.min(maxP, Math.floor(Number(nt.value) || maxP)));
+        i.pageFrom = f; i.pageTo = t;
+        draw();
+      };
+      nf.onchange = applyRange;
+      nt.onchange = applyRange;
+      el('small', `Selected: pages ${i.pageFrom || 1} to ${i.pageTo || maxP} (${selP} ${selP === 1 ? 'page' : 'pages'} will be sent to the shop)`, pr).style.cssText = 'display:block;margin-top:8px;color:var(--green);font-weight:600';
+    }
 
     // Options card with icon tiles
     const oc = el('section', null, wrap);
@@ -471,7 +514,9 @@ function renderCheckout(root, bar) {
     const info = el('div', null, row, 'co-info');
     el('div', i.name, info, 'co-name');
     const bindTxt = i.bind !== 'none' ? `, ${i.bind}` : '';
-    el('div', `${i.pages} pg × ${i.copies}, ${i.color ? 'Coloured' : 'B & W'}, ${i.land ? 'Landscape' : 'Portrait'}, ${i.duplex ? 'Both sides' : 'One side'}${bindTxt}`, info, 'co-meta');
+    const selP = selectedPages(i), maxP = i.totalPages || i.pages;
+    const rangeTxt = maxP > 1 && selP !== maxP ? ` (pg ${i.pageFrom}–${i.pageTo} of ${maxP})` : '';
+    el('div', `${selP} pg${rangeTxt} × ${i.copies}, ${i.color ? 'Coloured' : 'B & W'}, ${i.land ? 'Landscape' : 'Portrait'}, ${i.duplex ? 'Both sides' : 'One side'}${bindTxt}`, info, 'co-meta');
     btn('Remove', info, () => {
       removeItems(i);
     }, 'link-remove');

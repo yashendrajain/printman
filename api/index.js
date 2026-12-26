@@ -114,7 +114,12 @@ function publicShop(s) {
     staple: Number(s.staple),
     spiral: Number(s.spiral),
     budget: Number(s.budget),
-    onboarded: !!s.onboarded
+    onboarded: !!s.onboarded,
+    services: {
+      docs: s.services?.docs !== false,
+      passport: !!s.services?.passport,
+      photos: s.services?.photos !== false
+    }
   };
 }
 
@@ -249,15 +254,24 @@ app.post('/api/orders', h(async (q, r) => {
       bind: ['staple', 'spiral'].includes(i.bind) ? i.bind : 'none',
       copies: i.copies
     };
+    const rawFrom = i.pageFrom !== undefined ? Number(i.pageFrom) : 1;
+    const rawTo = i.pageTo !== undefined ? Number(i.pageTo) : f.pages;
+    if (!Number.isInteger(rawFrom) || !Number.isInteger(rawTo) || rawFrom < 1 || rawTo > f.pages || rawFrom > rawTo) {
+      throw bad('Invalid page range selected.');
+    }
+    const selectedPages = rawTo - rawFrom + 1;
     return {
       id: f.id,
       path: f.path || `${shop.id}/${f.id}`,
       name: f.name,
-      pages: f.pages,
+      pages: selectedPages,
+      totalPages: f.pages,
+      pageFrom: rawFrom,
+      pageTo: rawTo,
       type: f.type,
       uploadedAt: f.uploadedAt,
       ...o,
-      amount: price(f.pages, o, shop)
+      amount: price(selectedPages, o, shop)
     };
   });
   const sum = Math.round(list.reduce((a, i) => a + i.amount, 0) * 100) / 100;
@@ -554,7 +568,19 @@ app.post('/api/saas/settings', auth, h(async (q, r) => {
       patch[colKey] = v;
     }
   }
-  const updated = ok(await sb.from('shops').update(patch).eq('id', q.auth.sid).select('*').single());
+  if (b.services && typeof b.services === 'object') {
+    patch.services = {
+      docs: b.services.docs !== false,
+      passport: !!b.services.passport,
+      photos: b.services.photos !== false
+    };
+  }
+  let upd = await sb.from('shops').update(patch).eq('id', q.auth.sid).select('*').single();
+  if (upd.error && /services/i.test(upd.error.message || '')) {
+    delete patch.services;
+    upd = await sb.from('shops').update(patch).eq('id', q.auth.sid).select('*').single();
+  }
+  const updated = ok(upd);
   r.json({ shop: publicShop(updated) });
 }));
 

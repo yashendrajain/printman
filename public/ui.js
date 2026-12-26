@@ -32,13 +32,7 @@ function commands(actions){
   d.onclick=e=>{if(e.target===d)d.close()};
   d.onclose=()=>d.remove();document.body.append(d);d.showModal();f.focus();
 }
-function shortcut(open){
-  addEventListener('keydown',e=>{
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
-      e.preventDefault();if(!document.querySelector('dialog[open]'))open();
-    }
-  });
-}
+function shortcut(){}
 function debounce(fn,ms=280){
   let timer;return (...args)=>{clearTimeout(timer);timer=setTimeout(()=>fn(...args),ms)};
 }

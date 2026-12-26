@@ -133,6 +133,9 @@ main {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+  margin-bottom: 10px;
   position: relative;
   z-index: 2;
 }
@@ -163,8 +166,8 @@ main {
 
 .hero-art {
   width: 100%;
-  max-width: 290px;
-  margin: -14px auto 6px;
+  max-width: 280px;
+  margin: 14px auto 8px;
   position: relative;
   z-index: 1;
   animation: floatSoft 4.2s ease-in-out infinite;
