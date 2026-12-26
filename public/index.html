@@ -38,7 +38,8 @@ if (window.pdfjsLib) {
 }
 
 const $ = id => document.getElementById(id);
-let S = { shop: 'Print Store', upi: '', bwS: 3, bwD: 5, coS: 10, coD: 18, staple: 5, spiral: 40 };
+const SHOP_SLUG = new URLSearchParams(location.search).get('shop') || '';
+let S = { slug: SHOP_SLUG, shop: 'Print Store', upi: '', bwS: 3, bwD: 5, coS: 10, coD: 18, staple: 5, spiral: 40 };
 let items = [], view = 'home', editIdx = 0, ctrl = null, msg = '', who = { name: '', phone: '' }, sending = false, timer = null;
 
 const el = (tag, text, parent, cls) => {
@@ -212,10 +213,10 @@ async function handleFiles(fileList) {
     try {
       const { blob, c, thumb } = await prepare(f);
       if (blob.size > 25e6) throw Error('File is over 25 MB.');
-      const u = await api('/upload-url', {}, ctrl.signal);
+      const u = await api('/upload-url', { shop: SHOP_SLUG || S.slug }, ctrl.signal);
       const r = await fetch(u.url, { method: 'PUT', headers: { 'Content-Type': blob.type }, body: blob, signal: ctrl.signal });
       if (!r.ok) throw Error('Upload failed.');
-      const v = await api('/verify', { id: u.id, name: f.name }, ctrl.signal);
+      const v = await api('/verify', { id: u.id, name: f.name, shop: SHOP_SLUG || S.slug }, ctrl.signal);
       items.push({ ...v, name: f.name, c, thumb, copies: 1, color: false, duplex: false, land: c.width > c.height, bind: 'none' });
     } catch (x) {
       if (!ctrl.signal.aborted) msg = f.name + ': ' + (x.message || 'Could not read this file.');
@@ -544,6 +545,7 @@ function renderCheckout(root, bar) {
     try {
       const { key } = await api('/orders', {
         ...who,
+        shop: SHOP_SLUG || S.slug,
         total: total(),
         items: items.map(({ c, thumb, ...rest }) => rest)
       });
@@ -576,6 +578,8 @@ async function track() {
   if (!k) return;
   try {
     const o = await api('/track/' + encodeURIComponent(k));
+    if (o.shop) S.shop = o.shop;
+    if (o.upi !== undefined) S.upi = o.upi;
     if (document.activeElement && document.activeElement.id !== 'utr') {
       const a = $('app');
       a.textContent = '';
@@ -633,7 +637,7 @@ async function track() {
         }
       }
 
-      btn('Start new order', pad, () => { location.href = '/'; }, 'pri').style.width = '100%';
+      btn('Start new order', pad, () => { location.href = SHOP_SLUG ? '/?shop=' + encodeURIComponent(SHOP_SLUG) : '/'; }, 'pri').style.width = '100%';
     }
   } catch (x) {
     $('app').textContent = x.message;
@@ -641,7 +645,7 @@ async function track() {
   timer = setTimeout(track, 10000);
 }
 
-api('/settings').then(s => {
+api(SHOP_SLUG ? '/shop/' + encodeURIComponent(SHOP_SLUG) + '/settings' : '/settings').then(s => {
   S = s;
   document.title = s.shop || 'Print Store';
   location.hash ? track() : draw();
