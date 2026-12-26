@@ -23,7 +23,7 @@
     </div>
     <h2 id="loadTitle">Verifying files</h2>
     <p class="sheet-count" id="count">0/0 files</p>
-    <div class="sheet-privacy">We delete your uploaded files once delivered</div>
+    <div class="sheet-privacy">Files auto-delete after 15 minutes or once delivered</div>
     <button class="sheet-cancel" id="stop" type="button">Cancel uploading</button>
   </div>
 </div>
@@ -482,7 +482,7 @@ function renderCheckout(root, bar) {
   const bt = el('div', null, bn);
   el('h2', 'Ready at counter', bt).style.margin = '0';
   el('small', `${totalPages()} ${totalPages() === 1 ? 'page' : 'pages'} • ${items.length} ${items.length === 1 ? 'file' : 'files'}`, bt);
-  el('div', 'Your files are encrypted in transit and automatically deleted once delivered.', s, 'co-note');
+  el('div', 'Files are encrypted in transit and automatically deleted after 15 minutes or once delivered.', s, 'co-note');
 
   items.forEach((i, idx) => {
     const row = el('div', null, s, 'co-item');
