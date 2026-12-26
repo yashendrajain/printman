@@ -695,7 +695,7 @@ async function track() {
         if(!o.expired){const pay=btn('Pay ₹'+payAmt+' with Razorpay',s,()=>payOnline(k,o,pay),'pri')}
         btn('Check payment status',s,()=>{tracked='';track()},'btn-outline-green');
       }else if (waitingUpi&&!o.expired) {
-        const params = `pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&tr=${encodeURIComponent('PM' + o.no)}&am=${payAmt}&cu=INR&tn=${encodeURIComponent('Printman Order ' + o.no)}`;
+        const params = `pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${payAmt}&cu=INR&tn=${encodeURIComponent('Printman Order ' + o.no)}`;
         const upiHref = `upi://pay?${params}`;
         const ua = navigator.userAgent || '';
         const isAndroid = /android/i.test(ua);
@@ -758,7 +758,7 @@ async function track() {
           };
         }
 
-        const hint = el('small', isMobile ? 'If an app does not open, tap "Any UPI App" or scan the QR above.' : 'UPI apps only open on phones — scan the QR code above to pay.', body);
+        const hint = el('small', isMobile ? 'If your bank shows a limit error on a QR/link, copy the UPI ID below and pay ₹' + payAmt + ' directly in GPay or PhonePe.' : 'UPI apps only open on phones — scan the QR code above or pay via the UPI ID below.', body);
         hint.style.cssText = 'display:block;text-align:center;color:var(--muted);margin-top:8px;font-size:0.74rem';
 
         const copyRow = el('div', null, body, 'row');
