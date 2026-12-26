@@ -40,7 +40,7 @@ if (window.pdfjsLib) {
 const $ = id => document.getElementById(id);
 const SHOP_SLUG = new URLSearchParams(location.search).get('shop') || '';
 let S = { slug: SHOP_SLUG, shop: 'Print Store', upi: '', bwS: 3, bwD: 5, coS: 10, coD: 18, staple: 5, spiral: 40 };
-let items = [], view = 'home', editIdx = 0, ctrl = null, msg = '', who = { name: '', phone: '' }, payMethod = 'counter', wasUnpaid = false, showPaidDone = false, sending = false, timer = null;
+let items = [], view = 'home', editIdx = 0, ctrl = null, msg = '', who = { name: '', phone: '' }, payMethod = 'counter', wasUnpaid = false, showPaidDone = false, pgDeadline = 0, sending = false, timer = null;
 
 const el = (tag, text, parent, cls) => {
   const e = document.createElement(tag);
@@ -647,26 +647,53 @@ async function track() {
       const waitingUpi = isUpi && !o.paid && o.status !== 'Cancelled';
 
       if (waitingUpi) {
-        const sp = el('div', null, s, 'status-pill');
-        el('span', null, sp, 'status-dot');
-        el('span', 'Awaiting UPI Payment', sp);
-        el('div', 'Pay ₹' + payAmt, s, 'big');
-        el('p', `Order #${o.no} • Pay this exact amount so we can auto-confirm your payment instantly.`, s).style.color = 'var(--muted)';
+        if (!pgDeadline) pgDeadline = Date.now() + 5 * 60 * 1000;
+        const leftSec = Math.max(0, Math.floor((pgDeadline - Date.now()) / 1000));
+        const mm = String(Math.floor(leftSec / 60)).padStart(2, '0');
+        const ss = String(leftSec % 60).padStart(2, '0');
+        const params = `pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${payAmt}&cu=INR&tn=${encodeURIComponent('Printman Order ' + o.no)}`;
+        const upiHref = o.upiUrl || `upi://pay?${params}`;
+
+        // Remove underlying card when showing Razorpay-style payment gateway modal
+        s.remove();
+        const back = el('div', null, a, 'pg-backdrop');
+        const modal = el('div', null, back, 'pg-modal');
+
+        const head = el('div', null, modal, 'pg-head');
+        const htop = el('div', null, head, 'pg-head-top');
+        el('span', 'Printman Pay • 0% Fee', htop, 'pg-secure');
+        el('span', `Order #${o.no}`, htop, 'pg-shop');
+        el('div', S.shop || 'Print Store', head, 'pg-shop');
+        const ar = el('div', null, head, 'pg-amt-row');
+        el('div', '₹' + payAmt, ar, 'pg-amt');
+        el('div', `${mm}:${ss}`, ar, 'pg-timer');
+
+        const body = el('div', null, modal, 'pg-body');
 
         if (o.upiQr) {
-          const qrBox = el('div', null, s);
-          qrBox.style.cssText = 'text-align:center;margin:14px 0';
-          const im = el('img', null, qrBox);
+          const qw = el('div', null, body, 'pg-qr-wrap');
+          const im = el('img', null, qw);
           im.src = o.upiQr;
-          im.alt = 'UPI Payment QR';
-          im.style.cssText = 'width:200px;height:200px;border-radius:12px;border:1px solid var(--line);padding:6px;background:#fff';
+          im.alt = 'Dynamic UPI QR';
+          el('small', 'Scan with GPay, PhonePe, Paytm or any UPI app', qw);
         }
 
-        const l = el('a', `Pay ₹${payAmt} with UPI App →`, s, 'btn pri');
-        l.style.width = '100%';
-        l.href = o.upiUrl || `upi://pay?pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${payAmt}&cu=INR&tn=Order%20${o.no}`;
+        // 1-tap UPI app intent buttons
+        const apps = el('div', null, body, 'pg-apps');
+        [
+          ['GPay', `tez://upi/pay?${params}`],
+          ['PhonePe', `phonepe://pay?${params}`],
+          ['Paytm', `paytmmp://pay?${params}`]
+        ].forEach(([lbl, href]) => {
+          const ab = el('a', lbl, apps, 'pg-app-btn');
+          ab.href = href;
+        });
 
-        const copyRow = el('div', null, s, 'row');
+        const anyApp = el('a', `Pay ₹${payAmt} with Any UPI App →`, body, 'btn pri');
+        anyApp.style.width = '100%';
+        anyApp.href = upiHref;
+
+        const copyRow = el('div', null, body, 'row');
         el('small', `UPI ID: ${S.upi}`, copyRow);
         const copyB = btn('Copy UPI ID', copyRow, async () => {
           try {
@@ -676,16 +703,19 @@ async function track() {
           } catch {}
         }, 'btn-outline-green');
 
-        el('div', o.utr ? 'Reference received! Verifying your payment…' : 'After paying, your order status opens automatically once verified — or enter your 12-digit UTR below.', s, 'co-note').style.marginTop = '12px';
+        const listen = el('div', null, body, 'pg-listen');
+        el('span', null, listen, 'status-dot');
+        el('span', o.utr ? 'Reference sent! Verifying payment…' : 'Listening for payment confirmation…', listen);
 
-        const n = el('input', null, s);
+        const n = el('input', null, body);
         n.id = 'utr';
         n.placeholder = '12-digit UPI reference (UTR)';
         n.inputMode = 'numeric';
         n.maxLength = 12;
         n.value = o.utr || '';
-        const er = el('p', '', s, 'err');
-        btn('Verify Reference (UTR)', s, async () => {
+        const er = el('p', '', body, 'err');
+        er.style.margin = '6px 0';
+        btn('Confirm Payment (UTR)', body, async () => {
           try {
             await api(`/track/${encodeURIComponent(k)}/utr`, { utr: n.value });
             n.blur();
@@ -695,6 +725,8 @@ async function track() {
             er.textContent = x.message;
           }
         }, 'btn-outline-green').style.width = '100%';
+
+        el('div', 'Direct bank settlement • Verified via HMAC webhook / UTR', modal, 'pg-foot');
       } else {
         const sp = el('div', null, s, 'status-pill');
         el('span', null, sp, 'status-dot');

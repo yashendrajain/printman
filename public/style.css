@@ -1843,3 +1843,164 @@ label {
     box-shadow: none !important;
   }
 }
+
+/* ══════════════════════════════════════════════════
+   RAZORPAY-STYLE ZERO-FEE UPI CHECKOUT MODAL
+   ══════════════════════════════════════════════════ */
+.pg-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  z-index: 60;
+  animation: fadeIn 0.2s ease both;
+}
+
+.pg-modal {
+  width: 100%;
+  max-width: 400px;
+  max-height: 94vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 22px;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  animation: slideUp 0.28s var(--ease) both;
+}
+
+.pg-head {
+  background: linear-gradient(135deg, #1b5e20 0%, var(--green) 100%);
+  color: #fff;
+  padding: 18px 20px 16px;
+  border-radius: 22px 22px 0 0;
+}
+
+.pg-head-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.pg-secure {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.16);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.pg-shop {
+  font-size: 0.9rem;
+  font-weight: 600;
+  opacity: 0.92;
+}
+
+.pg-amt-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: 2px;
+}
+
+.pg-amt {
+  font-size: 1.9rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-timer {
+  font-size: 0.8rem;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.2);
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-body {
+  padding: 16px 18px 18px;
+}
+
+.pg-qr-wrap {
+  text-align: center;
+  background: #f8faf8;
+  border: 1.5px dashed #c5e3bf;
+  border-radius: 16px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+
+.pg-qr-wrap img {
+  width: 176px;
+  height: 176px;
+  border-radius: 12px;
+  background: #fff;
+  padding: 6px;
+  border: 1px solid var(--line);
+  display: block;
+  margin: 0 auto 8px;
+}
+
+.pg-apps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.pg-app-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 10px 6px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: transform 0.14s var(--ease), border-color 0.15s var(--ease);
+}
+
+.pg-app-btn:hover {
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+
+.pg-app-btn:active {
+  transform: scale(0.96);
+}
+
+.pg-listen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--green-soft);
+  color: var(--green);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  margin: 10px 0;
+}
+
+.pg-foot {
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--subtle);
+  padding: 0 16px 14px;
+}
