@@ -400,11 +400,12 @@ function renderDashTab(v) {
   const customers=D.customers||[];
   const {inc,exp,dues,pagesMonth,repeats,activeOrders}=D.stats;
 
+  el('p','Collected today · '+rs(D.stats.today)+'   /   Direct costs this month · '+rs(D.stats.direct),v);
   const kpi = el('div', null, v, 'kpi-grid');
   [
     ['Received this month', rs(inc), true],
-    ['Profit this month', rs(inc - exp), true],
-    ['Pages printed (month)', pagesMonth, false],
+    ['Est. profit'+(D.stats.uncosted?' · costs missing':''), rs(inc-exp-(D.stats.direct||0)),true],
+    ['Pages ordered (month)', pagesMonth, false],
     ['Unpaid dues', rs(dues), false],
     ['Repeat customers', repeats, false],
     ['Total customers', D.stats.customers, false],
@@ -491,19 +492,20 @@ function renderOrdersTab(v) {
       const c = el('div', null, list, 'ord-card');
       const hd = el('div', null, c, 'ord-head');
       const left = el('div', null, hd);
-      el('div', `#${o.no} • ${o.name}`, left, 'ord-cust');
+      el('div', `P${String(o.no).padStart(3,'0')} • ${o.name}${o.manual?' · Counter':''}`, left, 'ord-cust');
       el('div', `${o.phone} • ${new Date(o.at).toLocaleString('en-IN')}`, left, 'ord-phone');
       const right = el('div', null, hd);
       right.style.textAlign = 'right';
       const payAmt = o.pay_amount && Number(o.pay_amount) !== Number(o.total) ? ` (UPI ₹${Number(o.pay_amount).toFixed(2)})` : '';
       el('div', rs(o.total) + payAmt, right, 'big').style.fontSize = '1.2rem';
-      const methodLabel = o.payment_method==='razorpay'?'Razorpay • ':o.payment_method === 'upi' ? 'UPI • ' : 'Counter • ';
+      const methodLabel=paymentName(o.payment_method)+' • ';
       const payCls = o.paid ? 'paid' : o.utr ? 'utr' : 'unpaid';
       const payTxt = methodLabel + (o.paid ? 'Payment received' : o.utr ? `Submitted UTR: ${o.utr}` : 'Not paid');
       el('span', payTxt, right, 'badge ' + payCls);
 
       (o.items || []).forEach(i => {
         const ir = el('div', null, c, 'ord-item');
+        if(o.manual){el('div',i.name+' · '+i.copies+' × '+rs(i.rate)+' = '+rs(i.amount),ir,'ord-item-info');return}
         const rangeTxt = i.totalPages && (i.pageFrom > 1 || i.pageTo < i.totalPages) ? ` (pages ${i.pageFrom}–${i.pageTo} of ${i.totalPages})` : '';
         el('div', `${i.name} — ${i.pages} pg${rangeTxt} × ${i.copies} • ${i.color ? 'COLOUR' : 'B & W'} • ${i.duplex ? 'BOTH SIDES' : 'ONE SIDE'} • ${i.land ? 'Landscape' : 'Portrait'}${i.bind && i.bind !== 'none' ? ' • ' + i.bind : ''}`, ir, 'ord-item-info');
         if(Date.now()>=(i.uploadedAt||Date.parse(o.at))+900000)el('small','File expired',ir);
@@ -539,7 +541,15 @@ function renderOrdersTab(v) {
           }, o.status === st ? 'on' : '');
         });
       }
-      if(D.role==='owner'&&o.payment_method!=='razorpay')btn(o.paid ? 'Undo paid' : (o.utr ? 'I checked the bank · Mark paid' : 'Mark received'), btns, () => act(() => api('/saas/order/' + o.no, { paid: !o.paid }), o.paid ? 'Payment reverted.' : 'Payment marked received!'), o.paid ? '' : 'pri');
+      if(D.role==='owner'&&o.status!=='Cancelled'){
+        if(o.paid)btn('Receipt',btns,()=>showReceipt(o.no),'pri');
+        else if(o.payment_method==='razorpay'&&o.checkout_started){
+          btn('Check Razorpay',btns,async()=>{
+            try{const {state}=await api('/saas/reconcile/'+o.no,{});toast('Gateway status · '+state);await loadDashboard()}
+            catch(e){toast(e.message)}
+          },'pri');
+        }else btn('Receive payment',btns,()=>collect(o),'pri');
+      }
     });
   };
   searchPage(s,v=>q=v);
@@ -638,6 +648,11 @@ function renderQRTab(v) {
 
 function renderSettingsTab(v) {
   const s = D.shop;
+  const payments=el('section',null,v);
+  el('h2','Payment setup',payments);
+  el('p',D.gatewayReady?'Razorpay credentials configured. Verify a test payment before launch.':'Razorpay is off for this shop. Check the four server settings in START-HERE.txt.',payments);
+  el('p',s.upi?'Shop UPI requires a signed bank event or manual confirmation.':'Add a UPI ID below to accept shop QR payments.',payments);
+  el('small','Shop UUID · '+s.id,payments);
   const prof = el('section', null, v);
   el('h2', 'Shop profile & pricing', prof);
   const g = el('div', null, prof, 'form-grid two');
@@ -777,6 +792,7 @@ function renderDashboard(root) {
   if (msg) el('section', msg, content, 'err');
   if (okMsg) el('div', okMsg, content, 'saas-demo-box');
 
+  if(['Dashboard','Orders'].includes(tab))counterTools(content);
   if (tab === 'Dashboard') renderDashTab(content);
   else if (tab === 'Orders') renderOrdersTab(content);
   else if (tab === 'Customers') renderCustomersTab(content);
@@ -814,7 +830,7 @@ function render() {
 function startPoll() {
   clearInterval(pollTimer);
   pollTimer = setInterval(() => {
-    if (stage === 'dashboard' && ['Dashboard', 'Orders'].includes(tab) && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+    if (!document.querySelector('dialog[open]')&&stage === 'dashboard' && ['Dashboard', 'Orders'].includes(tab) && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
       if(!document.hidden)loadDashboard(false,true).catch(() => {});
     }
   }, 15000);

@@ -131,10 +131,33 @@ create unique index if not exists pm_payment on orders(payment_id);
 create unique index if not exists pm_tracking on orders(key);
 create unique index if not exists pm_customer on customers(shop_id,phone);
 revoke all on shops,shop_users,orders,customers,expenses,password_resets,settings from anon,authenticated;
+alter table shops add column if not exists costs jsonb not null default '{}';
+alter table orders add column if not exists files_until timestamptz;
+alter table orders add column if not exists manual boolean not null default false;
+alter table orders add column if not exists direct_cost numeric;
+alter table orders add column if not exists seller jsonb;
+alter table orders add column if not exists received_by uuid;
+alter table orders add column if not exists instrument text;
+create index if not exists pm_shop_queue on orders(shop_id,no) where status in ('New','Printing','Ready');
+create index if not exists pm_income on orders(shop_id,paid_at) where paid;
+create or replace function public.pm_snapshot() returns trigger language plpgsql set search_path='' as $$
+begin
+ if not new.manual then
+   select min(to_timestamp((f->>'uploadedAt')::double precision/1000)+interval '15 minutes')
+     into new.files_until from jsonb_array_elements(new.items) f;
+ end if;
+ select jsonb_build_object('name',name,'address',address,'city',city,'pincode',pincode,'phone',phone)
+ into new.seller from public.shops where id=new.shop_id;
+ return new;
+end $$;
+drop trigger if exists pm_record_seller on orders;
+create trigger pm_record_seller before insert on orders for each row execute function public.pm_snapshot();
+revoke execute on function pm_snapshot() from public,anon,authenticated;
 -- A customer update and its order commit or roll back together.
 create or replace function public.pm_customer_update() returns trigger
 language plpgsql set search_path='' as $$
 begin
+ if coalesce(new.phone,'')='' then return new; end if;
  insert into public.customers(shop_id,name,phone,orders_count,pages_count,total_spent)
  values(new.shop_id,new.name,new.phone,1,
  (select sum((i->>'pages')::int*(i->>'copies')::int) from jsonb_array_elements(new.items) i),new.total)
@@ -161,9 +184,14 @@ language sql stable set search_path='' set timezone='Asia/Kolkata' as $$
 with live as (select * from public.orders where shop_id=sid and status<>'Cancelled'),
 m as (select date_trunc('month',now()) as start_at)
 select jsonb_build_object(
+ 'direct',coalesce(sum(direct_cost) filter(where paid and paid_at>=(select start_at from m)),0),
+ 'uncosted',count(*) filter(where paid and direct_cost is null and paid_at>=(select start_at from m)),
+ 'cash',coalesce(sum(total) filter(where paid and payment_method='cash' and paid_at>=(select start_at from m)),0),
+ 'manual',coalesce(sum(total) filter(where paid and manual and paid_at>=(select start_at from m)),0),
+ 'today',coalesce(sum(total) filter(where paid and paid_at>=current_date),0),
  'inc',coalesce(sum(total) filter(where paid and paid_at>=(select start_at from m)),0),
  'dues',coalesce(sum(total) filter(where not paid),0),
- 'activeOrders',count(*) filter(where status<>'Delivered'),
+ 'activeOrders',count(*) filter(where status<>'Delivered' and (status<>'New' or manual or coalesce(files_until,at+interval '15 minutes')>now()) and (payment_method<>'razorpay' or paid)),
  'pagesMonth',coalesce((select sum((i->>'pages')::int*(i->>'copies')::int) from live l cross join lateral jsonb_array_elements(l.items) i where l.at>=(select start_at from m)),0),
  'exp',coalesce((select sum(amount) from public.expenses where shop_id=sid and at>=(select start_at from m)),0),
  'repeats',(select count(*) from public.customers where shop_id=sid and orders_count>=2),
@@ -178,9 +206,10 @@ returns jsonb language plpgsql stable set search_path='' as $$
 begin
  if kind='orders' then
  return (select coalesce(jsonb_agg(t),'[]') from (
- select no,name,phone,at,status,items,paid,paid_at,total,pay_amount,payment_method,(gateway_id is not null) checkout_started,coalesce(utr,submitted_utr) utr
+ select no,name,phone,at,status,items,manual,paid,paid_at,total,pay_amount,payment_method,(gateway_id is not null) checkout_started,coalesce(utr,submitted_utr) utr
  from public.orders where shop_id=sid and (term='' or strpos(lower(name||' '||phone||' #'||no),lower(term))>0)
- order by (status in ('Delivered','Cancelled')),no desc limit 26 offset skip_rows) t);
+ order by (status in ('Delivered','Cancelled') or (status='New' and not manual and coalesce(files_until,at+interval '15 minutes')<=now() and not paid)),
+ (status='New' and payment_method='razorpay' and not paid),case when status in ('New','Printing','Ready') then no end,no desc limit 26 offset skip_rows) t);
  elsif kind='customers' then
  return (select coalesce(jsonb_agg(t),'[]') from (
  select * from public.customers where shop_id=sid and (term='' or strpos(lower(name||' '||phone),lower(term))>0)
@@ -201,4 +230,40 @@ begin
 end $$;
 revoke execute on function pm_expired(),pm_uploaded(text),pm_stats(uuid),pm_page(uuid,text,text,int),pm_shop(text,text,text,text),pm_customer_update() from public,anon,authenticated;
 grant execute on function pm_expired(),pm_uploaded(text),pm_stats(uuid),pm_page(uuid,text,text,int),pm_shop(text,text,text,text) to service_role;
+create or replace function public.pm_ahead(sid uuid, ticket bigint) returns bigint
+language sql stable set search_path='' as $$
+ select count(*) from public.orders where shop_id=sid and no<ticket and status in ('New','Printing')
+ and (status<>'New' or manual or coalesce(files_until,at+interval '15 minutes')>now())
+ and (payment_method<>'razorpay' or paid)
+$$;
+create or replace function public.pm_queue(sid uuid) returns jsonb
+language sql stable set search_path='' as $$
+ select coalesce(jsonb_agg(q order by no),'[]') from (
+ select no,status,at,(payment_method='razorpay' and not paid) waiting
+ from public.orders where shop_id=sid and status in ('New','Printing','Ready')
+ and (status<>'New' or manual or coalesce(files_until,at+interval '15 minutes')>now())
+ and (payment_method<>'razorpay' or paid)
+ order by no limit 200) q
+$$;
+revoke execute on function pm_ahead(uuid,bigint),pm_queue(uuid) from public,anon,authenticated;
+grant execute on function pm_ahead(uuid,bigint),pm_queue(uuid) to service_role;
+create or replace function public.pm_report(sid uuid,period text) returns jsonb
+language sql stable set search_path='' set timezone='Asia/Kolkata' as $$
+with dates as (select case period when 'day' then current_date::timestamptz
+ when 'week' then date_trunc('week',now()) when 'year' then date_trunc('year',now())
+ else date_trunc('month',now()) end since),
+ sales as (select * from public.orders where shop_id=sid and paid and status<>'Cancelled' and paid_at>=(select since from dates))
+select jsonb_build_object(
+ 'inc',coalesce(sum(total),0),'direct',coalesce(sum(direct_cost),0),
+ 'uncosted',count(*) filter(where direct_cost is null),
+ 'exp',coalesce((select sum(amount) from public.expenses where shop_id=sid and at>=(select since from dates)),0),
+ 'manual',coalesce(sum(total) filter(where manual),0),
+ 'cash',coalesce(sum(total) filter(where payment_method='cash'),0),
+ 'upi',coalesce(sum(total) filter(where payment_method='upi'),0),
+ 'gateway',coalesce(sum(total) filter(where payment_method='razorpay'),0),
+ 'average',coalesce(round(avg(total),2),0),'count',count(*)
+) from sales
+$$;
+revoke execute on function pm_report(uuid,text) from public,anon,authenticated;
+grant execute on function pm_report(uuid,text) to service_role;
 commit;

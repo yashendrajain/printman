@@ -22,5 +22,17 @@ test('repeatable migration, customer totals, tenant pagination, expiry and rollb
   assert.equal(rows.length,2);assert.equal(rows[0].stats.pagesMonth,162);
   assert.equal(rows[0].customers[0].orders_count,27);assert.equal(rows[0].orders.length,2);
   assert.equal(rows[1].stats.dues,0);assert.equal(rows[1].customers.length,0);
+  await db.exec(`insert into orders(shop_id,name,phone,items,total,paid,paid_at,direct_cost,manual,payment_method,status)
+    select id,'Walk-in','','[{"pages":0,"copies":1}]',54,true,now(),12,true,'cash','Delivered' from shops where slug='abc';
+    insert into expenses(shop_id,note,amount) select id,'Power',10 from shops where slug='abc';
+    update shops set name='New name',costs='{"black":55}' where slug='abc';`);
+  const stats=(await db.query("select pm_stats(id) s,pm_queue(id) q,pm_ahead(id,9999) n from shops where slug='abc'")).rows[0];
+  const report=(await db.query("select pm_report(id,'day') report from shops where slug='abc'")).rows[0].report;
+  assert.equal(report.direct,12);assert.equal(report.cash,54);assert.equal(report.average,54);assert.equal(report.count,1);
+  assert.equal(stats.s.cash,54);assert.equal(stats.s.manual,54);
+  assert.equal(stats.s.inc-stats.s.direct-stats.s.exp,32);
+  assert.equal(stats.s.customers,1);assert.equal(stats.q.length,27);
+  assert.equal(Number(stats.n),27);assert.equal(stats.q[0].phone,undefined);
+  assert.equal((await db.query("select seller->>'name' shop from orders where manual")).rows[0].shop,'One');
   assert.deepEqual((await db.query('select * from pm_expired()')).rows,[{name:'old'}]);
 });

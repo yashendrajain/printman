@@ -4,14 +4,18 @@ const read=n=>fs.readFileSync('public/'+n,'utf8');
 const shop={shop:'Print Man',name:'Print Man',address:'Block 12',city:'Ahmedabad',pincode:'380001',slug:'test',bwS:3,bwD:5,coS:10,coD:18,staple:5,spiral:40,upi:'shop@upi',razorpay:true};
 async function test(n,script){
  const doc=new JSDOM(read(n+'.html'),{pretendToBeVisual:true,url:'https://test.local/',runScripts:'outside-only'});
- const w=doc.window;w.Response=Response;w.AbortSignal=AbortSignal;w.scrollTo=()=>{};w.matchMedia=()=>({matches:true});
+ const w=doc.window;
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
+ w.HTMLDialogElement.prototype.close=function(){this.open=false;this.remove()};
+ w.Response=Response;w.AbortSignal=AbortSignal;w.scrollTo=()=>{};w.matchMedia=()=>({matches:true});
  w.fetch=async u=>Response.json(u.endsWith('/settings')?shop:u.endsWith('/me')?{shop}:{shop,stats:{},orders:[],expenses:[],customers:[],role:'owner'});
- const code=read('ui.js')+'\n'+(n==='index'?read('customer.js'):'')+'\n'+read(n+'.js');
+ const code=read('ui.js')+'\n'+(n==='index'?read('customer.js')+'\n'+read('studio.js'):read('counter.js'))+'\n'+read(n+'.js');
  await w.eval(code+'\n;(async()=>{await new Promise(r=>setTimeout(r,20));'+script+'})()');
  doc.window.close();
 }
 (async()=>{
 await test('index',`
+openStudio();document.querySelector('dialog').close();
 const choose=document.querySelector('select');choose.value='gu';choose.onchange();
 if(!document.body.textContent.includes('ફાઇલ અપલોડ કરો')||!document.querySelector('.pm-address').href.includes('Block'))throw Error('Language or address');
 items=[{c:document.createElement('canvas'),name:'file.jpg',pages:1,copies:1,bind:'none',expiresAt:Date.now()+60000}];view='edit';draw();
@@ -25,11 +29,20 @@ if($('app').inert||!$('app').textContent.includes('with Razorpay'))throw Error('
 window.fetch=async()=>Response.json({payment_method:'razorpay',no:12,shop:'Test',total:3,paid:true,status:'New'});
 await track();
 if(!$('app').textContent.includes('ચુકવણી સફળ થઈ!'))throw Error('Payment confirmation');
+window.fetch=async()=>Response.json({payment_method:'upi',upi:'demo@upi',upiQr:'data:image/png;base64,AA==',total:3,no:12,paid:false,status:'New'});
+await track();if(!document.querySelector('#utr'))throw Error('Direct UPI');
+window.fetch=async()=>Response.json({payment_method:'cash',paid:true,no:12,total:3,status:'Ready',receipt:{no:12,method:'cash',seller:shopStub(),lines:[{label:'Print',quantity:1,amount:3,rate:3}],total:3,date:new Date()}});
+function shopStub(){return {name:'Sample shop',address:'Road 7'}}
+await track();if(!document.querySelector('.pm-receipt')?.textContent.includes('Road 7'))throw Error('Receipt');
 console.log('customer checkout OK');`);
 await test('admin',`
 if(document.querySelector('textarea').value!=='Block 12')throw Error('Address');
 stage='dashboard';tab='Settings';await loadDashboard();
 if(document.querySelector('textarea').value!=='Block 12')throw Error('Settings');
 for(tab of ['Dashboard','Orders','Customers','QR'])render();
+D.costs={black:.2,paper:.5,colour:2};D.stats={inc:100,exp:25,direct:15};
+quickSale();if(!document.querySelector('.pm-line'))throw Error('Sale form');document.querySelector('dialog').close();
+profitPanel();if(!document.querySelector('dialog').textContent.includes('60.00'))throw Error('Profit');document.querySelector('dialog').close();
+collect({no:55,total:6,name:'Test'});if(document.querySelector('dialog select').value!=='cash')throw Error('Cash');document.querySelector('dialog').close();
 console.log('admin OK');`)
 })().catch(e=>{console.error(e);process.exit(1)})

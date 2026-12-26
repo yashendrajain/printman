@@ -72,9 +72,17 @@ addEventListener('popstate',e=>{
   view=items.length&&['edit','pay'].includes(e.state?.view)?e.state.view:'home';draw(true);
 });
 let gatewayOpen=false;
+async function checkGateway(k,b){
+  if(b)b.disabled=true;
+  try{
+    const {state}=await api('/track/'+k+'/reconcile',{});
+    if(state!=='paid')toast(({failed:'Payment failed. Check your bank before retrying.',pending:'Payment is processing. Do not pay again.',unstarted:'No payment received yet.',review:'Contact the shop to review the payment.'})[state]);
+  }catch(e){toast(e.message)}
+  finally{if(b)b.disabled=false;tracked='';track()}
+}
 async function payOnline(k,o,button){
   button.disabled=true;gatewayOpen=true;clearTimeout(timer);
-  const done=()=>{gatewayOpen=false;button.disabled=false;track()};
+  let finished=false;const done=(check=false)=>{if(finished)return;finished=true;gatewayOpen=false;button.disabled=false;tracked='';if(check)checkGateway(k,button);else track()};
   try{
     if(!window.Razorpay)await new Promise((resolve,reject)=>{
       const script=document.createElement('script');script.src='https://checkout.razorpay.com/v1/checkout.js';
@@ -84,10 +92,11 @@ async function payOnline(k,o,button){
     });
     const config=await api('/track/'+k+'/checkout',{});
     const checkout=new Razorpay({...config,name:o.shop,description:'Print order #'+o.no,theme:{color:'#268018'},
-      modal:{ondismiss:done},handler:async result=>{
-        try{await api('/track/'+k+'/confirm',result)}catch{toast('Checking payment. Please wait before retrying.')}
+      modal:{ondismiss:()=>done(true)},handler:async result=>{
+        try{await api('/track/'+k+'/confirm',result)}catch{return done(true)}
         done();
       }});
+    checkout.on('payment.failed',()=>toast('Payment failed. Check the bank response before retrying.'));
     checkout.open();
   }catch(e){toast(e.message);done()}
 }

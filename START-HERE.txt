@@ -1,0 +1,90 @@
+PRINTMAN   /   Counter and payment update
+
+1. Before replacing your current deployment
+
+Back up the database. In a staging Supabase project run the entire setup.sql,
+including the functions at the bottom. It upgrades the schema in the supplied
+archive. Do not deploy the new API against the old schema. Upload the project
+root with public, api, lib, package files and vercel.json. Keep server secrets in
+Vercel environment settings. Set APP_ORIGIN to the exact HTTPS shop domain with
+no trailing slash. Keep the existing 15-minute cleanup job, or if missing,
+configure Vault, pg_net and schedule.sql as explained in README.txt.
+
+2. Payment checklist
+
+The two screenshots show a bank-limit refusal and a security decline. Neither
+shows a captured payment. A new repository cannot authorize a declined debit.
+Direct UPI QR is separate from Razorpay. A typed UTR cannot prove settlement.
+
+For automatic verification choose Razorpay at checkout. The included integration
+uses the official checkout and REST endpoints. One shop UUID is connected to
+one merchant account per deployment. Other shops use Shop UPI or counter.
+Open admin Settings to see the shop UUID. In Vercel set all four values.
+
+  RAZORPAY_SHOP_ID          Exact shop UUID
+  RAZORPAY_KEY_ID           Merchant test key ID
+  RAZORPAY_KEY_SECRET       Matching test secret
+  RAZORPAY_WEBHOOK_SECRET   Separate webhook signing secret
+
+Use the same account and mode for all four settings and redeploy. Configure
+automatic capture and subscribe to payment.captured and order.paid at
+https://YOUR-DOMAIN/api/webhooks/razorpay with that webhook secret. Keep
+the original body unmodified. The endpoint needs public access without a
+deployment login. Only the key ID goes to the browser.
+
+Test an authorized-only result (unpaid), captured result (paid), dismissal,
+failed attempt and repeated event. Check payment status fetches attempts for
+the stored gateway order. The shop owner can use Check Razorpay in Orders.
+An active customer page also checks an outstanding checkout periodically until
+upload expiry. An open gateway order cannot be manually marked as cash because
+a late debit could collect twice. Reconcile disputed, late or refunded orders
+in the merchant dashboard. This release does not implement refund accounting.
+
+For Shop UPI, use the shop QR or copy the UPI ID. Confirm the payee. If debited,
+do not repeat the payment. The owner checks the credit in the bank before
+confirming the UTR, or an existing trusted signed bank listener can confirm it
+as described in README.txt. No bank account scraping or Gmail integration is
+bundled. An unconfigured listener cannot automatically verify direct UPI.
+
+3. At the counter
+
+Dashboard or Orders > New sale. Add one or more services, quantities, unit
+prices and direct costs. Customer details are optional for walk-ins. Cash and
+confirmed UPI close the sale and issue a receipt. Unpaid sales enter the queue.
+For any eligible existing order use Orders > Receive payment > Cash > OK after
+receiving the money. Use UPI only after checking the credit. Only owners can
+record payments. Payment confirmation is final in the app.
+
+Receipts are shown automatically on the customer's original tracking page.
+For walk-ins open Receipt and let the customer scan the QR, or print, save as
+PDF or share the private link. Keep links private. No automatic SMS or email
+is sent. These are payment receipts, not GST tax invoices. Newly created orders
+retain a snapshot of the shop details. Old orders use current shop details.
+
+Profit & costs > enter actual paper, ink and binding costs before taking orders.
+Reports use paid sales minus saved direct costs minus recorded expenses. Use
+Settings to record rent, salaries, gateway fees, wastage and other expenses.
+Avoid counting the same costs twice. Older bills without costs are flagged.
+Reports use Indian time and cash-based accounting. Token numbers follow the
+global order ID and may have gaps. The board shows up to 200 active jobs for
+the signed-in shop. It is a staff-controlled view, not a public kiosk login.
+
+4. Printman Studio
+
+Choose Edit PDF & photos on the customer page. Select files, order them, select
+pages and create a preview. Download or add the result to the print queue.
+Use separate ranges to extract separate files. PDF compression and 2/4-up
+layouts rasterize content. Verify legibility and dimensions. Compressing may
+increase some file sizes. Photo slots fit images without changing proportions.
+Local processing depends on browser memory. Supported files exclude locked
+PDFs. The PDF renderer needs access to the CDN. Originals remain local in Studio
+until the user chooses to upload the output.
+
+5. Verification
+
+Clean offline install, seven automated tests and simulated DOM checks passed.
+Tests include failed and pending gateway attempts, callback verification,
+duplicate delivery, reconciliation, cash billing, receipts, tenant isolation,
+profit, queue and PDF handling. Live banking, deployment configuration,
+physical printing, actual browser layout, image conversion and email or
+notification delivery have not been verified. Use staging before rollout.

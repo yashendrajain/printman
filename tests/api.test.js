@@ -18,18 +18,21 @@ function request(path,body,headers={}){
   });
 }
 const shop={id:sid,slug:'test',owner_age:49,owner_name:'private',budget:20,active:true,bw_s:3,upi:'test@upi'};
-let order,removed,role='staff';
+let order,removed,role='staff',attempts=[];
 global.fetch=async(input,options)=>{
   const url=new URL(input),path=url.pathname,method=options.method;
   const payload=options.body?JSON.parse(options.body):null;
   const result=data=>Response.json(data);
   if(path.endsWith('/shop_users'))return result([{role,password_hash:'test-hash',email:'staff@example.org',shops:shop}]);
+  if(path.endsWith('/pm_ahead'))return result(0);
   if(path.endsWith('/shops'))return result([shop]);
   if(path.endsWith('/pm_expired'))return result([{name:'expired'}]);
   if(path.endsWith('/object/prints')){removed=payload.prefixes;return result([])}
+  if(path.endsWith('/payments'))return result({items:attempts});
+  if(path.endsWith('/payments/pay_abc'))return result(attempts[0]);
   if(url.hostname==='api.razorpay.com')return result({id:'order_demo',currency:'INR',amount:300});
   if(path.endsWith('/orders')){
-    if(method==='POST'){order={...payload,key,no:1,paid:false,status:'New'};return result({key,no:1})}
+    if(method==='POST'){order={paid:false,status:'New',...payload,key,no:1};return result({key,no:1,paid:order.paid})}
     if(method==='PATCH')Object.assign(order,payload);
     return result(order?[order]:[]);
   }
@@ -65,9 +68,57 @@ test('order price, expiry, idempotency and gateway confirmation',async()=>{
   assert.equal((await request('track/'+key+'/checkout',{})).body.order_id,'order_demo');
   assert.equal((await request('track/'+key+'/confirm',{})).status,401);
   const p={id:'pay_abc',order_id:'order_demo',currency:'INR',amount:100,status:'captured',captured:true};
+  attempts=[{...p,amount:300,status:'failed',captured:false}];
+  const recheck=()=>request('track/'+key+'/reconcile',{});
+  assert.equal((await recheck()).body.state,'failed');assert.equal(order.paid,false);
+  attempts[0].status='authorized';
+  assert.equal((await recheck()).body.state,'pending');assert.equal(order.paid,false);
+  attempts=[p];
+  assert.equal((await recheck()).status,409);assert.equal(order.paid,false);
   const event={event:'payment.captured',payload:{payment:{entity:p}}};
   const send=()=>request('webhooks/razorpay',event,{'x-razorpay-signature':crypto.createHmac('sha256',secret).update(JSON.stringify(event)).digest('hex')});
   assert.equal((await send()).status,409);assert.equal(order.paid,false);
   p.amount=300;assert.equal((await send()).status,200);assert.equal(order.paid,true);
   assert.equal((await send()).status,200);
+  order.paid=false;order.payment_id=null;
+  assert.equal((await recheck()).body.state,'paid');assert.equal(order.paid,true);
+  order.paid=false;order.payment_id=null;
+  const callback={razorpay_order_id:p.order_id,razorpay_payment_id:p.id,
+    razorpay_signature:crypto.createHmac('sha256',secret).update(p.order_id+'|'+p.id).digest('hex')};
+  assert.equal((await request('track/'+key+'/confirm',callback)).status,200);
+  assert.equal(order.paid,true);
+  assert.equal((await request('track/'+key)).body.receipt.reference,p.id);
+  assert.equal((await request('webhooks/razorpay',event,{'x-razorpay-signature':'bad'})).status,401);
+});
+test('walk-in billing, bank review, cash confirmation and receipt privacy',async()=>{
+  const cookie='__Host-pm='+sign({sid,version:crypto.createHmac('sha256',secret).update('test-hash').digest('base64url'),uid:crypto.randomUUID(),exp:Date.now()+20000});
+  const headers={cookie};
+  const sale={requestId:crypto.randomUUID(),method:'counter',lines:[
+    {name:'Xerox',rate:2,cost:.7,quantity:20,pages:1},
+    {name:'Binding',rate:14,cost:5,quantity:1,pages:0}]};
+  assert.equal((await request('saas/sale',sale,headers)).status,403);
+  role='owner';
+  assert.equal((await request('saas/order/1',{paid:true,method:'cash'},headers)).status,403);
+  assert.equal((await request('saas/sale',{...sale,method:'upi'},headers)).status,400);
+  assert.equal((await request('saas/sale',sale,headers)).status,200);
+  assert.equal(order.total,54);assert.equal(order.direct_cost,19);
+  assert.equal((await request('saas/receipt/1',null,headers)).status,409);
+  assert.equal((await request('saas/order/1',{paid:true,method:'cash'},headers)).status,200);
+  assert.equal((await request('saas/order/1',{paid:true,method:'cash'},headers)).status,409);
+  const r=await request('saas/receipt/1',null,headers);
+  assert.equal(r.status,200);
+  assert.equal(r.body.receipt.total,54);assert.equal(r.body.receipt.method,'cash');
+  assert.equal(r.body.receipt.lines.length,2);assert.equal(r.body.receipt.lines[0].cost,undefined);
+  assert.equal(r.body.receipt.seller.owner_name,undefined);assert.ok(r.body.qr.startsWith('data:image/png'));
+  order.payment_method='upi';order.paid=false;
+  assert.equal((await request('track/'+key+'/utr',{utr:'123456789012'})).status,200);
+  assert.equal(order.paid,false);
+  assert.equal((await request('track/'+key)).body.receipt,null);
+});
+test('duplex cost, binding and redaction',()=>{
+  const {printCost,receipt}=require('../lib/sales');
+  const items=[{pages:3,copies:2,color:false,duplex:true,bind:'spiral',name:'confidential.pdf',amount:40}];
+  assert.equal(printCost(items,{paper:1,black:.5,spiral:3}),13);
+  assert.equal(printCost(items,{}),null);
+  assert.ok(!JSON.stringify(receipt({paid:true,items},shop)).includes('confidential.pdf'));
 });

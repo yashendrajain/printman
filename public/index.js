@@ -250,6 +250,7 @@ function renderHome(root) {
   el('li', `Price starting at ₹${S.bwS}/page`, ul);
   el('li', 'Paper quality: 70 GSM', ul);
   el('li', 'Single & double side prints', ul);
+  if(docOn)btn('Edit PDF & photos',db,openStudio,'btn-outline-green');
   if (docOn) btn('Upload Files', db, () => $('pick').click(), 'pri');
   else btn('Unavailable', db, () => toast('Documents printing is currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.docsArt, doc, 'svc-art');
@@ -552,7 +553,7 @@ function renderCheckout(root, bar) {
   if (!S.upi&&payMethod==='upi') payMethod = 'counter';
   const methods = [];
   if(S.razorpay)methods.push(['razorpay',ICO.upi,'Razorpay','UPI, cards & more']);
-  if (S.upi) methods.push(['upi', ICO.upi, 'UPI Online', 'Direct to shop UPI']);
+  if (S.upi) methods.push(['upi', ICO.upi, 'Shop UPI', 'Shop confirms receipt']);
   methods.push(['counter', ICO.clock, 'Pay at Counter', 'Cash / QR on pickup']);
   methods.forEach(([val, ico, label, sub]) => {
     const b = el('button', null, pTiles, 'tile' + (payMethod === val ? ' on' : ''));
@@ -572,7 +573,7 @@ function renderCheckout(root, bar) {
   bar.hidden = false;
   const meta = el('div', null, bar, 'bar-checkout-meta');
   el('small', 'Pay using', meta);
-  el('b', payMethod==='razorpay'?'Razorpay':payMethod === 'upi' ? 'UPI Online' : 'Pay at Counter', meta);
+  el('b', payMethod==='razorpay'?'Razorpay':payMethod === 'upi' ? 'Shop UPI' : 'Pay at Counter', meta);
 
   const place = el('button', null, bar, 'pri bar-place');
   place.type = 'button';
@@ -623,7 +624,7 @@ function paint() {
   if(!ready)a.querySelectorAll('.svc-card button').forEach(b=>b.disabled=true);
 }
 
-let tracked='',trackSeq=0;
+let tracked='',trackSeq=0,lastGatewayCheck=0;
 async function track() {
   if(gatewayOpen)return;const seq=++trackSeq;
   clearTimeout(timer);
@@ -635,9 +636,17 @@ async function track() {
   try {
     const o = await api('/track/' + encodeURIComponent(k));
     if(seq!==trackSeq||location.hash.slice(1)!==k||gatewayOpen)return;
-    const signature=JSON.stringify([k,o.status,o.paid,o.utr,o.expired,showPaidDone]);
+    if(o.payment_method==='razorpay'&&o.checkoutStarted&&!o.paid&&o.status!=='Cancelled'&&!o.expired&&Date.now()-lastGatewayCheck>30000){
+      lastGatewayCheck=Date.now();
+      try{
+        const result=await api('/track/'+k+'/reconcile',{});
+        if(result.state==='paid'&&seq===trackSeq)return track();
+      }catch{/* Keep tracking available during transient upstream outages. */}
+      if(seq!==trackSeq||location.hash.slice(1)!==k||gatewayOpen)return;
+    }
+    const signature=JSON.stringify([o.payment_method==='upi'&&!o.paid?null:o.ahead,k,o.status,o.paid,o.utr,o.expired,showPaidDone]);
     if(tracked===signature&&!showPaidDone){
-      if(!o.paid||!['Delivered','Cancelled'].includes(o.status))timer=setTimeout(track,6000);
+      if(o.status!=='Cancelled'&&!(o.paid&&o.status==='Delivered'))timer=setTimeout(track,6000);
       return;
     }
     if(o.paid||o.expired)document.querySelector('.pm-toast')?.remove();
@@ -667,6 +676,10 @@ async function track() {
 
       const pad = el('div', null, a, 'pad');
 
+      const tokenCard=el('div',null,pad,'pm-token');
+      el('strong','Token P'+String(o.no).padStart(3,'0'),tokenCard);
+      el('span',o.status==='New'&&o.expired?'Upload expired':o.status==='New'?(o.ahead==null?'Awaiting payment':o.ahead?o.ahead+' ahead':'Next to print'):o.status,tokenCard);
+      if(o.receipt)renderReceipt(pad,o.receipt);
       // Animated Payment Successful interstitial before Order Status
       if (showPaidDone) {
         tracked="";
@@ -678,14 +691,14 @@ async function track() {
         el('h2', 'Payment done successfully!', sc).style.fontSize = '1.35rem';
         el('p', `Order #${o.no} • ₹${payAmt} confirmed`, sc).style.color = 'var(--muted)';
         btn('View Order Status →', sc, () => { showPaidDone = false; track(); }, 'pri').style.width = '100%';
-        timer = setTimeout(() => { showPaidDone = false; track(); }, 2800);
+        sc.parentElement.prepend(sc);showPaidDone=false;timer=setTimeout(track,8000);
         return;
       }
 
       const s = el('section', null, pad, 'enter');
       const waitingUpi = isUpi && !o.paid && o.status !== 'Cancelled';
 
-      if(o.expired&&!o.paid&&o.status==='New'){
+      if(o.expired&&!o.paid&&o.status==='New'&&o.payment_method!=='razorpay'){
         el('h2','Order #'+o.no+' · Upload expired',s);
         el('p','Contact the shop before paying or uploading again.',s);
       }else if(o.payment_method==='razorpay'&&!o.paid&&o.status!=='Cancelled'){
@@ -693,15 +706,9 @@ async function track() {
         el('p',S.shop+' · ₹'+payAmt,s);
         el('p','If you already paid, wait for confirmation before retrying.',s,'co-note');
         if(!o.expired){const pay=btn('Pay ₹'+payAmt+' with Razorpay',s,()=>payOnline(k,o,pay),'pri')}
-        btn('Check payment status',s,()=>{tracked='';track()},'btn-outline-green');
+        if(o.expired)el('p','Upload expired. Ask the shop for help if you were debited.',s);
+        const verify=btn('Check payment status',s,()=>checkGateway(k,verify),'btn-outline-green');
       }else if (waitingUpi&&!o.expired) {
-        const params = `pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${payAmt}&cu=INR&tn=${encodeURIComponent('Printman Order ' + o.no)}`;
-        const upiHref = `upi://pay?${params}`;
-        const ua = navigator.userAgent || '';
-        const isAndroid = /android/i.test(ua);
-        const isIOS = /iPhone|iPad|iPod/i.test(ua);
-        const isMobile = isAndroid || isIOS;
-
         // Remove underlying card when showing Razorpay-style payment gateway modal
         s.remove();
         const back = el('div', null, a, 'pg-backdrop');
@@ -710,7 +717,7 @@ async function track() {
         const head = el('div', null, modal, 'pg-head');
         const htop = el('div', null, head, 'pg-head-top');
         el('span', 'Printman Pay • UPI', htop, 'pg-secure');
-        el('span', `Order #${o.no}`, htop, 'pg-shop');
+        el('span','Token P'+String(o.no).padStart(3,'0'),htop,'pg-shop');
         el('div', S.shop || 'Print Store', head, 'pg-shop');
         const ar = el('div', null, head, 'pg-amt-row');
         el('div', '₹' + payAmt, ar, 'pg-amt');
@@ -723,7 +730,7 @@ async function track() {
           const im = el('img', null, qw);
           im.src = o.upiQr;
           im.alt = 'Dynamic UPI QR';
-          el('small', isMobile ? 'Scan with another phone, or tap Save QR & upload inside GPay/PhonePe.' : 'Scan this QR with GPay, PhonePe or Paytm on your phone.', qw);
+          el('small', 'Scan this QR with GPay, PhonePe or Paytm on your phone.', qw);
           const dlQr = btn('Save QR Image', qw, () => {
             const dl = document.createElement('a');
             dl.href = o.upiQr;
@@ -733,89 +740,15 @@ async function track() {
           dlQr.style.cssText = 'display:block;margin:8px auto 0;padding:6px 14px;font-size:0.78rem';
         }
 
-        // Primary 100%-reliable flow (works on BOTH personal & business UPI IDs — never blocked by PhonePe/GPay)
-        const manualBox = el('div', null, body);
-        manualBox.style.cssText = 'background:#f4f8f3;border:1.5px solid #c5e3bf;border-radius:14px;padding:12px;margin-bottom:12px';
-        const mTitle = el('div', 'Recommended: Pay by UPI ID (No bank block)', manualBox);
-        mTitle.style.cssText = 'font-size:0.78rem;font-weight:800;color:var(--green);margin-bottom:6px';
-        const vpaRow = el('div', null, manualBox, 'row');
-        vpaRow.style.cssText = 'margin-top:0;flex-wrap:nowrap;gap:8px';
-        const vpaTxt = el('code', S.upi, vpaRow);
-        vpaTxt.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:0.82rem;font-weight:700';
-        const copyVpa = btn('Copy UPI', vpaRow, async () => {
-          try {
-            await navigator.clipboard.writeText(S.upi);
-            copyVpa.textContent = 'Copied! ✓';
-            setTimeout(() => { copyVpa.textContent = 'Copy UPI'; }, 2000);
-          } catch {}
-        }, 'pri');
-        copyVpa.style.cssText = 'padding:8px 12px;font-size:0.78rem;white-space:nowrap';
-
-        const amtRow = el('div', null, manualBox, 'row');
-        amtRow.style.cssText = 'margin-top:8px;flex-wrap:nowrap;gap:8px;align-items:center';
-        el('small', `Exact amount: ₹${payAmt}`, amtRow).style.cssText = 'flex:1;font-weight:700;color:var(--ink)';
-        const copyAmt = btn('Copy Amount', amtRow, async () => {
-          try {
-            await navigator.clipboard.writeText(payAmt);
-            copyAmt.textContent = 'Copied! ✓';
-            setTimeout(() => { copyAmt.textContent = 'Copy Amount'; }, 2000);
-          } catch {}
-        }, 'btn-outline-green');
-        copyAmt.style.cssText = 'padding:5px 10px;font-size:0.75rem;white-space:nowrap';
-
-        const stepsNote = el('small', '1. Copy UPI ID  →  2. Open GPay/PhonePe/Paytm & pay  →  3. Enter 12-digit UTR below', manualBox);
-        stepsNote.style.cssText = 'display:block;margin-top:8px;font-size:0.72rem;color:var(--muted);line-height:1.35';
-
-        // Secondary direct app intent row (works smoothly with Merchant / Business UPI IDs)
-        const appNote = el('small', 'Direct app open (for Business/Merchant UPI IDs):', body);
-        appNote.style.cssText = 'display:block;text-align:center;color:var(--muted);margin:10px 0 6px;font-size:0.73rem;font-weight:600';
-        const apps = el('div', null, body, 'pg-apps');
-        const appLinks = isAndroid ? [
-          ['GPay', `intent://pay?${params}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`],
-          ['PhonePe', `intent://pay?${params}#Intent;scheme=upi;package=com.phonepe.app;end`],
-          ['Paytm', `intent://pay?${params}#Intent;scheme=upi;package=net.one97.paytm;end`]
-        ] : [
-          ['GPay', `tez://upi/pay?${params}`],
-          ['PhonePe', `phonepe://pay?${params}`],
-          ['Paytm', `paytmmp://pay?${params}`]
-        ];
-        appLinks.forEach(([lbl, href]) => {
-          const ab = el('a', lbl, apps, 'pg-app-btn');
-          ab.href = href;
-          if (!isMobile) {
-            ab.onclick = e => {
-              e.preventDefault();
-              hint.textContent = 'Open on your phone or scan the QR code above with ' + lbl + '.';
-            };
-          }
-        });
-
-        const anyApp = el('a', `Open Any UPI App (₹${payAmt})`, body, 'btn btn-outline-green');
-        anyApp.style.width = '100%';
-        anyApp.href = upiHref;
-        if (!isMobile) {
-          anyApp.onclick = e => {
-            e.preventDefault();
-            hint.textContent = 'UPI apps only open on phones — scan the QR code or copy the UPI ID above.';
-          };
-        }
-
-        const hint = el('small', 'Note: PhonePe/GPay often block web-opened links for personal UPI IDs. Using Copy UPI ID above always works.', body);
-        hint.style.cssText = 'display:block;text-align:center;color:var(--muted);margin-top:6px;font-size:0.71rem;line-height:1.35';
-
-        const copyRow = el('div', null, body, 'row');
-        el('small', `UPI ID: ${S.upi}`, copyRow);
-        const copyB = btn('Copy UPI ID', copyRow, async () => {
-          try {
-            await navigator.clipboard.writeText(S.upi);
-            copyB.textContent = 'Copied! ✓';
-            setTimeout(() => { copyB.textContent = 'Copy UPI ID'; }, 2000);
-          } catch {}
-        }, 'btn-outline-green');
-
+        el('p','Scan the QR or pay the exact amount in your UPI app. Check the recipient name before paying.',body);
+        el('strong',S.upi,body);
+        btn('Copy UPI ID',body,async()=>{
+          try{await navigator.clipboard.writeText(S.upi);toast('UPI ID copied')}catch{toast('Select the UPI ID to copy it.')}
+        },'btn-outline-green');
+        el('p','If declined, check your transaction history. If debited, do not pay again. Otherwise ask the shop to collect cash.',body,'co-note');
         const listen = el('div', null, body, 'pg-listen');
         el('span', null, listen, 'status-dot');
-        el('span', o.utr ? 'Reference sent! Verifying payment…' : 'Listening for payment confirmation…', listen);
+        el('span', o.utr ? 'Reference sent. Waiting for shop confirmation…' : 'Waiting for shop confirmation…', listen);
 
         const n = el('input', null, body);
         n.id = 'utr';

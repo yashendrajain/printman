@@ -84,7 +84,7 @@ body. Amount-only matching is disabled. Update old integrations before launch.
 Razorpay is opt-in for one merchant shop per deployment. Set RAZORPAY_SHOP_ID
 to that shop's UUID, RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to test credentials,
 and RAZORPAY_WEBHOOK_SECRET to a separate random value. Set automatic capture and
-subscribe to payment.captured at https://YOUR-DOMAIN/api/webhooks/razorpay.
+subscribe to payment.captured and order.paid at https://YOUR-DOMAIN/api/webhooks/razorpay.
 Keep raw JSON intact through any proxy. Verify a test order, dismissal, retry,
 failed payment, duplicate webhook and captured payment before using live keys.
 Confirm payment and amount on both dashboards. Server verifies checkout HMAC
@@ -135,7 +135,7 @@ Enable provider backups and point-in-time recovery as appropriate.
 npm ci --ignore-scripts
 npm test
 
-Four local integration suites passed with simulated upstream HTTP and embedded
+Seven local tests passed with simulated upstream HTTP and embedded
 PostgreSQL. They cover protected routes, cleanup, order idempotency, totals,
 payment replay, isolation, rollback and migration reruns. Local Node was 24.
 CI targets Node 22. DOM smoke checks used simulated API responses and a CSS
@@ -148,6 +148,6 @@ Some secondary text and the admin portal remain English. Initial HTML contains
 a static skeleton. Shop data loads dynamically. Back navigation uses browser
 history and transitions where supported. Native predictive animation depends
 on the device. Test mobile widths, reduced motion, uploads, PDFs, printers and
-UPI app links on actual devices. Frontend PDF libraries load from external CDNs.
+UPI app links on actual devices. PDF-lib is bundled locally. The PDF.js renderer loads from a CDN.
 PDF and JPEG checks are format checks, not malware scanning. Use managed print
 devices and add file scanning if required. This is not a security certification.
