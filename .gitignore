@@ -4,3 +4,10 @@ data/
 .env.*
 .DS_Store
 .vercel/
+
+*.env
+*.pem
+*.dump
+*.age
+*.key
+*.log

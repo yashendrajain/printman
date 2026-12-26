@@ -1,0 +1,798 @@
+
+const $ = id => document.getElementById(id);
+const TOKEN_KEY = 'printman_saas_token';
+try{localStorage.removeItem(TOKEN_KEY)}catch{}
+let stage = 'welcome'; // welcome | login | forgot | onboarding | dashboard
+let tab = 'Dashboard'; // Dashboard | Orders | Customers | QR | Settings
+let D = null, msg = '', okMsg = '', q = '', custQ = '', frame = null, pollTimer = null, loginEmailVal = '';
+
+const el = (t, text, p, c) => {
+  const e = document.createElement(t);
+  if (text != null) e.textContent = text;
+  if (c) e.className = c;
+  if (p) p.append(e);
+  return e;
+};
+const btn = (t, p, f, c) => {
+  const b = el('button', t, p, c);
+  b.type = 'button';
+  b.onclick = f;
+  return b;
+};
+const svg = (html, p, c) => {
+  const w = document.createElement('span');
+  if (c) w.className = c;
+  w.innerHTML = html;
+  if (p) p.append(w);
+  return w;
+};
+const rs = v => {
+  const n = Math.round(Number(v || 0) * 100) / 100;
+  return (n < 0 ? '-₹' : '₹') + Math.abs(n);
+};
+
+const ICO = {
+  printer: `<svg viewBox="0 0 300 145" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <ellipse cx="150" cy="116" rx="108" ry="18" fill="#e9d889" fill-opacity="0.35"/>
+    <rect x="74" y="6" width="152" height="66" rx="14" fill="#f3cb3b"/>
+    <rect x="74" y="44" width="152" height="28" rx="10" fill="#dfc04a"/>
+    <rect x="86" y="16" width="30" height="28" rx="5" fill="#caa841"/>
+    <circle cx="95" cy="24" r="3" fill="#268018"/><circle cx="95" cy="34" r="3" fill="#fef08a"/>
+    <rect x="134" y="24" width="52" height="6" rx="3" fill="#b79634" opacity=".65"/>
+    <rect x="98" y="56" width="104" height="12" rx="6" fill="#685b2c"/>
+    <rect x="108" y="62" width="84" height="68" rx="3" fill="#fff" stroke="#e5e7eb"/>
+    <circle cx="134" cy="92" r="16" fill="#268018"/>
+    <path d="M134 92 L134 76 A16 16 0 0 1 148 100 Z" fill="#f5c518"/>
+    <circle cx="134" cy="92" r="6" fill="#fff"/>
+    <rect x="158" y="78" width="24" height="5" rx="2.5" fill="#9ca3af"/>
+    <rect x="158" y="88" width="20" height="4" rx="2" fill="#d1d5db"/>
+    <rect x="158" y="97" width="22" height="4" rx="2" fill="#d1d5db"/>
+    <rect x="120" y="114" width="60" height="4" rx="2" fill="#e5e7eb"/>
+  </svg>`,
+  dash: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
+  orders: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`,
+  users: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  qr: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14h1v1h-1zM17 17h4v4h-4zM14 20h1v1h-1z"/></svg>`,
+  settings: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`
+};
+
+async function api(path, body, method) {
+  const headers = { 'Content-Type': 'application/json' };
+
+  const r = await fetch('/api' + path, {
+    method: method || (body ? 'POST' : 'GET'),
+    headers,signal:AbortSignal.timeout(20000),
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json().catch(() => {throw Error('Unexpected server response. Retry.');});
+  if (!r.ok) {
+    if (r.status === 401 && path.startsWith('/saas/')) {
+      signOut(false);
+    }
+    throw Error(j.error || 'Network problem. Try again.');
+  }
+  return j;
+}
+
+function signOut(goLogin = true) {
+  ++revision;
+  if(goLogin)api('/auth/logout',{}).catch(()=>toast('Could not end server session. Reconnect and retry.'));
+  tab='Dashboard';page=0;q=custQ='';
+
+  D = null;
+
+  clearInterval(pollTimer);
+  stage = goLogin ? 'login' : 'welcome';
+  render();
+}
+
+let page=0,revision=0;
+async function loadDashboard(focus=false,background=false){
+  const id=++revision,oldTab=tab;
+  const kind=tab==='Customers'?'customers':tab==='Settings'?'expenses':'orders';
+  const term=tab==='Orders'?q:tab==='Customers'?custQ:'';
+  const result=await api('/saas/dashboard?'+new URLSearchParams({kind,term,page}));
+  if(id!==revision||tab!==oldTab||stage!=='dashboard')return;
+  if(tab==='Settings'&&document.querySelector('.saas-content [data-dirty]')&&oldTab==='Settings'&&!okMsg)return;
+  if(background&&document.activeElement.matches('input,textarea,select,button'))return;
+  D=result;
+  if(D.role==='staff')tab='Orders';
+  render();
+  if(focus){
+    const input=document.querySelector('.saas-content input');
+    if(input){input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length)}
+  }
+}
+function changeTab(key){
+  if(stage!=='dashboard')return;
+  tab=key;page=0;q=custQ=msg=okMsg='';
+  animateView(render);loadDashboard().catch(e=>toast(e.message));
+}
+function menu(){
+  if(stage==='dashboard')commands(Object.fromEntries((D.role==='staff'?['Orders']:['Dashboard','Orders','Customers','QR','Settings']).map(k=>[k,()=>changeTab(k)])));
+}
+shortcut(menu);
+function searchPage(input,set){
+  const search=debounce(()=>{if(input.isConnected)loadDashboard(true).catch(e=>toast(e.message))});
+  input.oninput=()=>{++revision;set(input.value);page=0;search()};
+}
+async function optimistic(o,status){
+  if(o.pending)return;
+  const old=o.status;o.status=status;o.pending=true;render();
+  try{await api('/saas/order/'+o.no,{status});toast('Order #'+o.no+' · '+status)}
+  catch(e){o.status=old;toast(e.message)}
+  finally{delete o.pending;if(stage==='dashboard')render()}
+}
+
+async function act(fn, successText) {
+  msg = ''; okMsg = '';
+  try {
+    await fn();
+    if (successText) okMsg = successText;
+    await loadDashboard();
+  } catch (x) {
+    msg = x.message;
+    if(tab==='Settings')toast(msg);else render();
+  }
+}
+
+// Direct Print: builds one PDF containing all copies in memory (NO manual download)
+async function directPrint(orderNo, i, openTabOnly = false) {
+  msg = ''; okMsg = '';
+  const { url } = await api(`/saas/file/${orderNo}/${i.id}`);
+  const download=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(30000)});
+  if(!download.ok)throw Error('File expired or download failed.');
+  const bytes=await download.arrayBuffer();
+  if(!window.PDFLib)throw Error('Print library unavailable. Reload the page.');
+  const { PDFDocument } = PDFLib;
+  const out = await PDFDocument.create();
+  if (i.type === 'image/jpeg') {
+    const im = await out.embedJpg(bytes);
+    const size = i.land ? [842, 595] : [595, 842];
+    const k = Math.min((size[0] - 36) / im.width, (size[1] - 36) / im.height);
+    for (let c = 0; c < i.copies; c++) {
+      out.addPage(size).drawImage(im, {
+        x: (size[0] - im.width * k) / 2,
+        y: (size[1] - im.height * k) / 2,
+        width: im.width * k,
+        height: im.height * k
+      });
+      if (i.duplex && c < i.copies - 1) out.addPage(size);
+    }
+  } else {
+    const src = await PDFDocument.load(bytes);
+    for (let c = 0; c < i.copies; c++) {
+      const copied = await out.copyPages(src, src.getPageIndices());
+      copied.forEach(p => out.addPage(p));
+      if (i.duplex && src.getPageCount() % 2 && c < i.copies - 1) out.addPage();
+    }
+  }
+  const blobUrl = URL.createObjectURL(new Blob([await out.save()], { type: 'application/pdf' }));
+  setTimeout(()=>URL.revokeObjectURL(blobUrl),120000);
+  if (openTabOnly) {
+    window.open(blobUrl, '_blank');
+    return;
+  }
+  frame?.remove();
+  frame = el('iframe', null, document.body);
+  frame.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;border:0';
+  frame.onload = () => setTimeout(() => {
+    try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+    catch { window.open(blobUrl, '_blank'); }
+  }, 300);
+  frame.src = blobUrl;
+}
+
+function slugifyLocal(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+}
+
+/* ── STAGE 1: WELCOME ── */
+function renderWelcome(root) {
+  const wrap = el('div', null, root, 'saas-auth-wrap');
+  const card = el('div', null, wrap, 'saas-auth-card');
+  card.style.textAlign = 'center';
+  el('div', 'Printman SaaS', card, 'saas-brand');
+  svg(ICO.printer, card, 'saas-hero-illu');
+  el('h1', 'Hi Printman', card, 'saas-title');
+  el('p', 'Digital printing management software for modern print shops. Manage orders, direct print from PC or phone, track repeat customers, and get your own shop QR.', card, 'saas-sub');
+
+  const feats = el('div', null, card, 'saas-features');
+  [['Shop QR', 'Unique link'], ['Direct Print', 'No downloads'], ['15-Min Auto', 'File delete']].forEach(([a, b]) => {
+    const f = el('div', null, feats, 'saas-feat');
+    el('b', a, f);
+    el('span', b, f);
+  });
+
+  const next = btn('Next →', card, () => { msg = ''; okMsg = ''; stage = 'login'; render(); }, 'pri');
+  next.style.width = '100%';
+  next.style.padding = '14px';
+  next.style.fontSize = '1rem';
+}
+
+/* ── STAGE 2: LOGIN (NO SIGNUP) ── */
+function renderLogin(root) {
+  const wrap = el('div', null, root, 'saas-auth-wrap');
+  const card = el('div', null, wrap, 'saas-auth-card');
+  btn('← Back', card, () => { stage = 'welcome'; render(); }, 'link-btn');
+  el('h1', 'Shopkeeper Sign In', card, 'saas-title').style.fontSize = '1.55rem';
+  el('p', 'Accounts are created only by the Printman administrator. Public sign-up is disabled.', card, 'saas-sub');
+
+  if (msg) el('p', msg, card, 'err');
+  if (okMsg) el('p', okMsg, card, 'saas-demo-box');
+
+  const form = el('form', null, card);
+  form.autocomplete = 'on';
+
+  const l1 = el('label', 'Login ID (Email)', form);
+  l1.htmlFor = 'loginEmail';
+  const email = el('input', null, form);
+  email.id = 'loginEmail';
+  email.name = 'email';
+  email.type = 'email';
+  email.placeholder = 'owner@example.com';
+  email.autocomplete = 'username';
+  email.value = loginEmailVal;
+  email.required = true;
+  email.oninput = () => { loginEmailVal = email.value; };
+
+  const l2 = el('label', 'Password', form);
+  l2.htmlFor = 'loginPw';
+  const pwWrap = el('div', null, form);
+  pwWrap.style.cssText = 'position:relative;display:flex;align-items:center;margin-top:8px';
+  const pw = el('input', null, pwWrap);
+  pw.id = 'loginPw';
+  pw.name = 'password';
+  pw.type = 'password';
+  pw.placeholder = 'Enter your password';
+  pw.autocomplete = 'current-password';
+  pw.required = true;
+  pw.style.cssText = 'margin-top:0;padding-right:68px;position:relative;z-index:2';
+
+  const eye = btn('Show', pwWrap, () => {
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    eye.textContent = show ? 'Hide' : 'Show';
+    pw.focus();
+  }, 'link-btn');
+  eye.style.cssText = 'position:absolute;right:8px;top:50%;transform:translateY(-50%);z-index:3;font-size:0.8rem;padding:4px 8px';
+
+  const codeLabel=el('label','Email verification code',form);
+  codeLabel.hidden=true;
+  const code=el('input',null,codeLabel);
+  code.autocomplete='one-time-code';code.inputMode='numeric';code.maxLength=10;
+  const go = el('button', 'Sign In →', form, 'pri');
+  go.type = 'submit';
+  go.style.width = '100%'; go.style.marginTop = '16px'; go.style.padding = '13px';
+
+  form.onsubmit = async e => {
+    e.preventDefault();
+    msg = ''; okMsg = '';
+    loginEmailVal = email.value.trim();
+    go.disabled = true; go.textContent = 'Signing in…';
+    try {
+      const res = await api('/auth/login', { email: loginEmailVal, password:pw.value,code:code.value.trim() });
+      if(res.otp){
+        codeLabel.hidden=false;code.required=true;email.readOnly=pw.readOnly=true;
+        go.disabled=false;go.textContent='Verify code';code.focus();return;
+      }
+
+      if (!res.shop.onboarded) {
+        D = { shop: res.shop };
+        stage = 'onboarding';
+        render();
+      } else {
+        stage = 'dashboard';
+        await loadDashboard();
+        startPoll();
+      }
+    } catch (x) {
+      if(code.required&&stage==='login'){toast(x.message);go.disabled=false;go.textContent='Verify code';code.select();return}
+      msg = x.message;stage='login';
+      render();
+    }
+  };
+
+  const row = el('div', null, card, 'row');
+  row.style.justifyContent = 'center'; row.style.marginTop = '12px';
+  btn('Forgot password?', row, () => { msg = ''; okMsg = ''; stage = 'forgot'; render(); }, 'link-btn');
+}
+
+/* ── STAGE 2B: FORGOT PASSWORD ── */
+function renderForgot(root) {
+  const wrap = el('div', null, root, 'saas-auth-wrap');
+  const card = el('div', null, wrap, 'saas-auth-card');
+  btn('← Back to Sign In', card, () => { msg = ''; okMsg = ''; stage = 'login'; render(); }, 'link-btn');
+  el('h1', 'Forgot Password', card, 'saas-title').style.fontSize = '1.5rem';
+  el('p', 'Enter your registered email ID. The Printman administrator will verify and issue a new temporary password.', card, 'saas-sub');
+
+  if (msg) el('p', msg, card, 'err');
+  if (okMsg) el('div', okMsg, card, 'saas-demo-box');
+
+  const lbl = el('label', 'Registered Email ID', card);
+  const em = el('input', null, lbl);
+  em.type = 'email'; em.placeholder = 'yourshop@email.com';
+
+  const send = btn('Request Password Reset', card, async () => {
+    msg = ''; okMsg = '';
+    try {
+      const r = await api('/auth/forgot', { email: em.value.trim() });
+      okMsg = r.message;
+      render();
+    } catch (x) {
+      msg = x.message;
+      render();
+    }
+  }, 'pri');
+  send.style.width = '100%'; send.style.marginTop = '14px'; send.style.padding = '13px';
+}
+
+/* ── STAGE 3: SHOP ONBOARDING ── */
+function renderOnboarding(root) {
+  const s = D?.shop || {};
+  const wrap = el('div', null, root, 'saas-auth-wrap');
+  const card = el('div', null, wrap, 'saas-auth-card wide');
+  el('div', 'Step 1 of 1 • Shop Setup', card, 'saas-brand');
+  el('h1', 'Set up your print shop', card, 'saas-title').style.fontSize = '1.55rem';
+  el('p', 'Fill in your shop details to generate your unique customer QR code and open your Printman dashboard.', card, 'saas-sub');
+
+  if (msg) el('p', msg, card, 'err');
+
+  const g = el('div', null, card, 'form-grid two');
+  const inp = {};
+  const field = (key, label, ph, type = 'text', val = '') => {
+    const l = el('label', label, g);
+    const i = el(key==='address'?'textarea':'input', null, l);
+    if(key==='address'){i.maxLength=200;i.autocomplete='street-address';l.style.gridColumn='1/-1'}else i.type = type; i.placeholder = ph; i.value = val || '';
+    inp[key] = i;
+    return i;
+  };
+  field('name', 'Store name *', 'e.g. Jain Print Hub', 'text', s.name);
+  field('owner_name', 'Shop owner name *', 'Full name', 'text', s.owner_name);
+  field('owner_age', 'Owner age *', 'e.g. 28', 'number', s.owner_age || '');
+  field('phone', 'Shop contact mobile *', '10-digit mobile', 'tel', s.phone);
+  field('city', 'City', 'e.g. Ahmedabad', 'text', s.city);
+  field('pincode', 'Pincode', 'e.g. 380009', 'text', s.pincode);
+  const addr = field('address', 'Full shop address *', 'Street, shop no., landmark', 'text', s.address);
+  addr.parentElement.style.gridColumn = '1 / -1';
+  field('upi', 'UPI ID (for customer payments)', 'e.g. shop@upi', 'text', s.upi);
+  const slugInp = field('slug', 'Unique shop link code *', 'e.g. jain-print-hub', 'text', s.slug);
+
+  inp.name.oninput = () => {
+    if (!slugInp.dataset.touched) slugInp.value = slugifyLocal(inp.name.value);
+  };
+  slugInp.oninput = () => { slugInp.dataset.touched = '1'; };
+
+  const save = btn('Complete Setup & Open Dashboard →', card, async () => {
+    msg = '';
+    save.disabled = true; save.textContent = 'Saving…';
+    try {
+      await api('/saas/onboarding', {
+        name: inp.name.value,
+        owner_name: inp.owner_name.value,
+        owner_age: inp.owner_age.value?Number(inp.owner_age.value):undefined,
+        phone: inp.phone.value,
+        city: inp.city.value,
+        pincode: inp.pincode.value,
+        address: inp.address.value,
+        upi: inp.upi.value,
+        slug: inp.slug.value
+      });
+      stage = 'dashboard';
+      tab = 'Dashboard';
+      await loadDashboard();
+      startPoll();
+    } catch (x) {
+      stage='onboarding';toast(x.message);save.disabled=false;save.textContent='Complete Setup & Open Dashboard →';
+    }
+  }, 'pri');
+  save.style.width = '100%'; save.style.marginTop = '18px'; save.style.padding = '14px';
+}
+
+/* ── DASHBOARD TABS ── */
+function renderDashTab(v) {
+  const s = D.shop;
+  const customers=D.customers||[];
+  const {inc,exp,dues,pagesMonth,repeats,activeOrders}=D.stats;
+
+  const kpi = el('div', null, v, 'kpi-grid');
+  [
+    ['Received this month', rs(inc), true],
+    ['Profit this month', rs(inc - exp), true],
+    ['Pages printed (month)', pagesMonth, false],
+    ['Unpaid dues', rs(dues), false],
+    ['Repeat customers', repeats, false],
+    ['Total customers', D.stats.customers, false],
+    ['Active print queue', activeOrders, false],
+    ['Budget left', s.budget ? rs(s.budget - exp) : 'Not set', false]
+  ].forEach(([lbl, val, accent]) => {
+    const c = el('div', null, kpi, 'kpi-card' + (accent ? ' accent' : ''));
+    el('small', lbl, c);
+    el('div', String(val), c, 'kpi-val');
+  });
+
+  const row = el('div', null, v, 'saas-bento-row');
+
+  // 7-day bar chart
+  const chCard = el('section', null, row);
+  el('h2', 'Revenue — last 7 days', chCard);
+  const days = [...Array(7)].map((_, n) => {
+    const d = new Date(); d.setDate(d.getDate() - 6 + n);
+    return [d,D.stats.days?.[d.toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})]||0];
+  });
+  const max = Math.max(1, ...days.map(d => d[1]));
+  const ch = el('div', null, chCard, 'chart');
+  days.forEach(([d, n]) => {
+    const b = el('div', null, ch);
+    el('span', rs(n), b);
+    el('i', null, b).style.height = Math.max(3, (n / max) * 105) + 'px';
+    el('span', d.toLocaleDateString('en-IN', { weekday: 'short' }), b);
+  });
+
+  // Top Repeat Customers
+  const tcCard = el('section', null, row);
+  el('h2', 'Top repeat customers', tcCard);
+  if (!customers.length) {
+    el('p', 'Customer name & phone stats appear here automatically when orders arrive.', tcCard).style.color = 'var(--muted)';
+  } else {
+    customers.slice(0, 5).forEach(c => {
+      const r = el('div', null, tcCard, 'ord-item');
+      r.style.flexWrap = 'nowrap';
+      const info = el('div', null, r, 'ord-item-info');
+      info.style.flex = '1 1 auto';
+      info.style.minWidth = '0';
+      el('strong', c.name, info);
+      el('div', `${c.phone} • ${c.orders_count} order${c.orders_count === 1 ? '' : 's'} • ${c.pages_count} pg`, info).style.color = 'var(--muted)';
+      el('strong', rs(c.total_spent), r);
+    });
+  }
+
+  // Quick QR share card
+  const qCard = el('section', null, v);
+  const qrRow = el('div', null, qCard, 'row');
+  const ql = el('div', null, qrRow);
+  el('h2', 'Your unique shop QR link', ql).style.margin = '0 0 4px';
+  el('small', D.shopUrl + ' — customers who scan this send files ONLY to your shop.', ql);
+  const qrBtns = el('div', null, qrRow, 'row');
+  qrBtns.style.marginTop = '0';
+  btn('View & Print QR', qrBtns, () => { tab = 'QR'; render(); }, 'pri');
+  btn('Copy Link', qrBtns, async () => {
+    try { await navigator.clipboard.writeText(D.shopUrl); okMsg = 'Shop link copied!'; render(); } catch {}
+  }, 'btn-outline-green');
+}
+
+function renderOrdersTab(v) {
+  const top = el('section', null, v);
+  const s = el('input', null, top);
+  s.placeholder = 'Search name, phone or order #';
+  s.value = q;
+  s.style.marginTop = '0';
+  const note = el('small', 'Documents auto-delete after 15 minutes (or when Delivered/Cancelled). Customer name & phone remain saved for repeat-customer analytics.', top);
+  note.style.display = 'block'; note.style.marginTop = '8px';
+
+  const list = el('div', null, v);
+  const drawList = () => {
+    list.textContent = '';
+    const closed = o => ['Delivered', 'Cancelled'].includes(o.status) && (o.paid || o.status === 'Cancelled') ? 1 : 0;
+    const rows = (D.orders || [])
+      .filter(o => (o.name + ' ' + o.phone + ' #' + o.no).toLowerCase().includes(q.toLowerCase()))
+      .sort((a, b) => closed(a) - closed(b));
+    if (!rows.length) {
+      el('section', q ? 'No order matches your search.' : 'No orders yet. Share your shop QR code to receive prints.', list);
+      return;
+    }
+    rows.slice(0, 100).forEach(o => {
+      const done = ['Delivered', 'Cancelled'].includes(o.status);
+      const c = el('div', null, list, 'ord-card');
+      const hd = el('div', null, c, 'ord-head');
+      const left = el('div', null, hd);
+      el('div', `#${o.no} • ${o.name}`, left, 'ord-cust');
+      el('div', `${o.phone} • ${new Date(o.at).toLocaleString('en-IN')}`, left, 'ord-phone');
+      const right = el('div', null, hd);
+      right.style.textAlign = 'right';
+      const payAmt = o.pay_amount && Number(o.pay_amount) !== Number(o.total) ? ` (UPI ₹${Number(o.pay_amount).toFixed(2)})` : '';
+      el('div', rs(o.total) + payAmt, right, 'big').style.fontSize = '1.2rem';
+      const methodLabel = o.payment_method==='razorpay'?'Razorpay • ':o.payment_method === 'upi' ? 'UPI • ' : 'Counter • ';
+      const payCls = o.paid ? 'paid' : o.utr ? 'utr' : 'unpaid';
+      const payTxt = methodLabel + (o.paid ? 'Payment received' : o.utr ? `Submitted UTR: ${o.utr}` : 'Not paid');
+      el('span', payTxt, right, 'badge ' + payCls);
+
+      (o.items || []).forEach(i => {
+        const ir = el('div', null, c, 'ord-item');
+        el('div', `${i.name} — ${i.pages} pg × ${i.copies} • ${i.color ? 'COLOUR' : 'B & W'} • ${i.duplex ? 'BOTH SIDES' : 'ONE SIDE'} • ${i.land ? 'Landscape' : 'Portrait'}${i.bind && i.bind !== 'none' ? ' • ' + i.bind : ''}`, ir, 'ord-item-info');
+        if(Date.now()>=(i.uploadedAt||Date.parse(o.at))+900000)el('small','File expired',ir);
+        else if (!done&&!(o.payment_method==='razorpay'&&!o.paid)) {
+          const actions = el('div', null, ir);
+          actions.style.display = 'flex'; actions.style.gap = '6px';
+          const pBtn = btn('Direct Print', actions, async () => {
+            pBtn.disabled = true; pBtn.textContent = 'Preparing…';
+            try { await directPrint(o.no, i, false); }
+            catch (x) { msg = x.message; render(); }
+            pBtn.disabled = false; pBtn.textContent = 'Direct Print';
+          }, 'pri');
+          btn('Open PDF', actions, async () => {
+            try { await directPrint(o.no, i, true); }
+            catch (x) { msg = x.message; render(); }
+          }, 'btn-outline-green');
+        }
+      });
+
+      const foot = el('div', null, c, 'row');
+      el('small', `Status: ${o.status}`, foot).style.fontWeight = '700';
+      const btns = el('div', null, foot);
+      btns.style.display = 'flex'; btns.style.gap = '6px'; btns.style.flexWrap = 'wrap';
+      if (!done&&!(o.payment_method==='razorpay'&&!o.paid&&o.checkout_started)) {
+        ['Printing', 'Ready', 'Delivered', 'Cancelled'].forEach(st => {
+          btn(st, btns, () => {
+            if (st === 'Delivered' || st === 'Cancelled') {
+              const confirmB = btn('Confirm ' + st, btns, () => act(() => api('/saas/order/' + o.no, { status: st }), `Order #${o.no} marked ${st}.`), 'on');
+              setTimeout(() => confirmB.remove(), 4500);
+            } else {
+              optimistic(o,st);
+            }
+          }, o.status === st ? 'on' : '');
+        });
+      }
+      if(D.role==='owner'&&o.payment_method!=='razorpay')btn(o.paid ? 'Undo paid' : (o.utr ? 'I checked the bank · Mark paid' : 'Mark received'), btns, () => act(() => api('/saas/order/' + o.no, { paid: !o.paid }), o.paid ? 'Payment reverted.' : 'Payment marked received!'), o.paid ? '' : 'pri');
+    });
+  };
+  searchPage(s,v=>q=v);
+  drawList();
+}
+
+function renderCustomersTab(v) {
+  const sCard = el('section', null, v);
+  el('h2', 'Repeat Customers CRM', sCard);
+  el('p', 'Names, phone numbers and print counts are saved here for repeat-customer analysis. Customer documents are never stored permanently.', sCard).style.color = 'var(--muted)';
+  const search = el('input', null, sCard);
+  search.placeholder = 'Search customer name or mobile number';
+  search.value = custQ;
+
+  const tCard = el('section', null, v);
+  const wrap = el('div', null, tCard, 'crm-wrap');
+  const drawTable = () => {
+    wrap.textContent = '';
+    const rows = (D.customers || []).filter(c => (c.name + ' ' + c.phone).toLowerCase().includes(custQ.toLowerCase()));
+    if (!rows.length) {
+      el('p', 'No customers found yet.', wrap).style.color = 'var(--muted)';
+      return;
+    }
+    const tbl = el('table', null, wrap, 'crm-table');
+    const thead = el('thead', null, tbl);
+    const hr = el('tr', null, thead);
+    ['Customer', 'Phone', 'Orders', 'Pages', 'Total Spend', 'Last Visit'].forEach(h => el('th', h, hr));
+    const tb = el('tbody', null, tbl);
+    rows.forEach(c => {
+      const tr = el('tr', null, tb);
+      const tdName = el('td', null, tr);
+      el('strong', c.name + ' ', tdName);
+      if (c.orders_count >= 2) el('span', 'Repeat', tdName, 'badge repeat');
+      el('td', c.phone, tr);
+      el('td', String(c.orders_count), tr);
+      el('td', String(c.pages_count), tr);
+      el('td', rs(c.total_spent), tr).style.fontWeight = '700';
+      el('td', new Date(c.last_order_at).toLocaleDateString('en-IN'), tr);
+    });
+  };
+  searchPage(search,v=>custQ=v);
+  drawTable();
+}
+
+function renderQRTab(v) {
+  const s = D.shop;
+  const grid = el('div', null, v, 'saas-bento-row');
+
+  const standeeWrap = el('section', null, grid);
+  const standee = el('div', null, standeeWrap, 'qr-standee');
+  standee.id = 'qrPrintArea';
+  el('div', 'Printman', standee, 'saas-brand').style.marginBottom = '8px';
+  el('h3', s.name || 'Print Store', standee);
+  el('p', 'Scan to upload PDF or photos & print directly', standee);
+  const im = el('img', null, standee);
+  im.src = D.qr; im.alt = 'Shop QR Code';
+  el('div', D.shopUrl, standee, 'qr-url');
+  if (s.address) el('small', [s.address,s.city,s.pincode].filter(Boolean).join(', '), standee).style.display = 'block';
+
+  const info = el('section', null, grid);
+  el('h2', 'Your isolated shop link', info);
+  el('p', 'Every shop on Printman gets its own private QR code and link. Customers who scan this QR send documents ONLY to your dashboard — completely separated from all other shops.', info).style.color = 'var(--muted)';
+  const acts = el('div', null, info, 'form-grid');
+  acts.style.marginTop = '14px';
+  btn('Print Shop QR Standee', acts, () => window.print(), 'pri');
+  btn('Download QR PNG', acts, () => {
+    const a = document.createElement('a');
+    a.href = D.qr;
+    a.download = `${s.slug || 'printman'}-qr.png`;
+    a.click();
+  }, 'btn-outline-green');
+  btn('Copy Customer Link', acts, async () => {
+    try { await navigator.clipboard.writeText(D.shopUrl); okMsg = 'Shop link copied!'; render(); } catch {}
+  }, '');
+  const open = el('a', 'Open Customer Page ↗', acts, 'btn');
+  open.href = D.shopUrl; open.target = '_blank';
+}
+
+function renderSettingsTab(v) {
+  const s = D.shop;
+  const prof = el('section', null, v);
+  el('h2', 'Shop profile & pricing', prof);
+  const g = el('div', null, prof, 'form-grid two');
+  const inp = {};
+  const addInp = (k, label, val, type = 'text') => {
+    const key=k;
+    const l = el('label', label, g);
+    const i = el(key==='address'?'textarea':'input', null, l);
+    if(key==='address'){i.maxLength=200;i.autocomplete='street-address';l.style.gridColumn='1/-1'}else i.type = type; i.value = val ?? '';
+    i.oninput=()=>{i.dataset.dirty='1';okMsg=''};inp[k] = i;
+  };
+  addInp('name', 'Store name', s.name);
+  addInp('owner_name', 'Owner name', s.owner_name);
+  addInp('owner_age', 'Owner age', s.owner_age || '', 'number');
+  addInp('phone', 'Shop phone', s.phone);
+  addInp('address', 'Shop address', s.address);
+  addInp('city', 'City', s.city);
+  addInp('pincode', 'Pincode', s.pincode);
+  addInp('upi', 'UPI ID', s.upi);
+  addInp('bwS', 'B&W one side (₹/page)', s.bwS, 'number');
+  addInp('bwD', 'B&W both sides (₹/sheet)', s.bwD, 'number');
+  addInp('coS', 'Colour one side (₹/page)', s.coS, 'number');
+  addInp('coD', 'Colour both sides (₹/sheet)', s.coD, 'number');
+  addInp('staple', 'Staple per copy (₹)', s.staple, 'number');
+  addInp('spiral', 'Spiral per copy (₹)', s.spiral, 'number');
+  addInp('budget', 'Monthly budget (₹)', s.budget, 'number');
+
+  const save = btn('Save Shop Settings', prof, () => act(() => api('/saas/settings', {
+    name: inp.name.value,
+    owner_name: inp.owner_name.value,
+    owner_age: inp.owner_age.value?Number(inp.owner_age.value):undefined,
+    phone: inp.phone.value,
+    address: inp.address.value,
+    city: inp.city.value,
+    pincode: inp.pincode.value,
+    upi: inp.upi.value,
+    bwS: Number(inp.bwS.value),
+    bwD: Number(inp.bwD.value),
+    coS: Number(inp.coS.value),
+    coD: Number(inp.coD.value),
+    staple: Number(inp.staple.value),
+    spiral: Number(inp.spiral.value),
+    budget: Number(inp.budget.value)
+  }), 'Shop settings saved!'), 'pri');
+  save.style.marginTop = '14px';
+
+  // Expenses
+  const ex = el('section', null, v);
+  el('h2', 'Expenses log', ex);
+  const er = el('div', null, ex, 'form-grid two');
+  const note = el('input', null, er); note.placeholder = 'Paper, ink, rent, electricity';
+  const amt = el('input', null, er); amt.type = 'number'; amt.placeholder = 'Amount ₹';
+  btn('Add Expense', ex, () => act(() => api('/saas/expense', { note: note.value, amount: Number(amt.value) }), 'Expense added.'), 'btn-outline-green').style.marginTop = '10px';
+  (D.expenses || []).forEach(x => {
+    const r = el('div', null, ex, 'ord-item');
+    el('div', `${new Date(x.at).toLocaleDateString('en-IN')} — ${x.note}`, r, 'ord-item-info');
+    el('strong', rs(x.amount), r);
+    btn('Delete', r, () => act(() => api('/saas/expense/' + x.id, null, 'DELETE'), 'Expense deleted.'), 'link-remove');
+  });
+
+  const so = el('section', null, v);
+  el('h2', 'Auto-verify UPI webhook (optional)', so);
+  el('small', 'Only a trusted server can confirm the exact shop, order number, amount and UTR using a signed request.', so);
+  const whUrl = location.origin + '/api/webhooks/upi';
+  const whBox = el('div', null, so, 'saas-demo-box');
+  whBox.style.marginTop = '10px';
+  whBox.style.wordBreak = 'break-all';
+  el('code', whUrl, whBox);
+  const whCopy = btn('Copy Webhook URL', so, async () => {
+    try { await navigator.clipboard.writeText(whUrl); whCopy.textContent = 'Copied! ✓'; setTimeout(() => { whCopy.textContent = 'Copy Webhook URL'; }, 2000); } catch {}
+  }, 'btn-outline-green');
+  whCopy.style.marginRight = '8px';
+  btn('Sign out', so, () => signOut(true), 'btn-outline-green');
+}
+
+/* ── STAGE 4: SAAS DASHBOARD SHELL ── */
+function renderDashboard(root) {
+  const s = D.shop;
+  const shell = el('div', null, root, 'saas-shell');
+
+  // Desktop left sidebar
+  const side = el('aside', null, shell, 'saas-sidebar');
+  const sb = el('div', null, side, 'saas-side-brand');
+  el('strong', s.name || 'Printman', sb);
+  el('span', s.owner_name ? `Owner: ${s.owner_name}` : 'Printman SaaS', sb);
+
+  const nav = el('nav', null, side, 'saas-side-nav');
+  const navItems = D.role==='staff'?[['Orders','Orders',ICO.orders]]:[
+    ['Dashboard', 'Dashboard', ICO.dash],
+    ['Orders', 'Orders', ICO.orders],
+    ['Customers', 'Customers', ICO.users],
+    ['QR', 'My Shop QR', ICO.qr],
+    ['Settings', 'Settings', ICO.settings]
+  ];
+  navItems.forEach(([key, label, icon]) => {
+    const b = el('button', null, nav, 'saas-nav-btn' + (tab === key ? ' active' : ''));
+    b.type = 'button';
+    svg(icon, b);
+    el('span', label, b);
+    b.onclick = () => { changeTab(key); };
+  });
+  btn('Sign out', side, () => signOut(true), 'btn-outline-green').style.width = '100%';
+
+  // Main column
+  const wrap = el('div', null, shell, 'saas-main-wrap');
+  const top = el('div', null, wrap, 'saas-topbar');
+  const tl = el('div', null, top);
+  el('h1', tab === 'QR' ? 'My Shop QR' : tab, tl, 'saas-topbar-title');
+  el('div', `${s.name || 'Printman'} • ${s.city || 'Digital Printing'}`, tl, 'saas-topbar-sub');
+  const quickButton=btn('⌘ / Ctrl K',top,menu,'pill-ghost');
+  flyout(quickButton,navItems.map(([key,label])=>[label,()=>changeTab(key)]));
+  btn('↻ Refresh', top, () => act(async () => {}, ''), 'pill-ghost');
+
+  if(D.role==='staff')btn('Sign out',top,()=>signOut(true),'pill-ghost');
+  const content = el('div', null, wrap, 'saas-content');
+  if (msg) el('section', msg, content, 'err');
+  if (okMsg) el('div', okMsg, content, 'saas-demo-box');
+
+  if (tab === 'Dashboard') renderDashTab(content);
+  else if (tab === 'Orders') renderOrdersTab(content);
+  else if (tab === 'Customers') renderCustomersTab(content);
+  else if (tab === 'QR') renderQRTab(content);
+  else if (tab === 'Settings') renderSettingsTab(content);
+
+  if(['Customers','Orders','Settings'].includes(tab)&&(page||D.more)){
+    const row=el('div',null,content,'row');
+    const go=n=>{page=n;loadDashboard().catch(e=>toast(e.message))};
+    if(page)btn('Previous',row,()=>go(page-1));
+    el('span','Page '+(page+1),row);
+    if(D.more)btn('Next',row,()=>go(page+1));
+  }
+  // Mobile bottom navigation
+  const bnav = el('nav', null, shell, 'saas-bottom-nav');
+  navItems.forEach(([key, label, icon]) => {
+    const b = el('button', null, bnav, 'saas-bnav-btn' + (tab === key ? ' active' : ''));
+    b.type = 'button';
+    svg(icon, b);
+    el('span', key === 'QR' ? 'QR' : key === 'Dashboard' ? 'Home' : label, b);
+    b.onclick = () => { changeTab(key); };
+  });
+}
+
+function render() {
+  const root = $('root');
+  root.textContent = '';
+  if (stage === 'welcome') renderWelcome(root);
+  else if (stage === 'login') renderLogin(root);
+  else if (stage === 'forgot') renderForgot(root);
+  else if (stage === 'onboarding') renderOnboarding(root);
+  else if (stage === 'dashboard' && D) renderDashboard(root);
+}
+
+function startPoll() {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(() => {
+    if (stage === 'dashboard' && ['Dashboard', 'Orders'].includes(tab) && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+      if(!document.hidden)loadDashboard(false,true).catch(() => {});
+    }
+  }, 15000);
+}
+
+// Auto-restore session if token exists
+(async () => {
+
+  try {
+    const me = await api('/saas/me');
+    if (!me.shop.onboarded) {
+      D = { shop: me.shop };
+      stage = 'onboarding';
+      render();
+    } else {
+      stage = 'dashboard';
+      await loadDashboard();
+      startPoll();
+    }
+  } catch {
+  
+  
+    stage = 'welcome';
+    render();
+  }
+})();

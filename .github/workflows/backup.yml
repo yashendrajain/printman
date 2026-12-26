@@ -1,0 +1,28 @@
+name: Encrypted database backup
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 20 * * *'
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    environment: production-backup
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y age
+      - name: Export app tables only
+        shell: bash
+        env:
+          PGDATABASE: ${{ secrets.BACKUP_DATABASE_URL }}
+          RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          test -n "$PGDATABASE" && test -n "$RECIPIENT"
+          docker run --rm -e PGDATABASE -e PGSSLMODE=require postgres:18-alpine pg_dump -Fc --no-owner --no-acl -t public.shops -t public.shop_users -t public.orders -t public.customers -t public.expenses -t public.password_resets | age -r "$RECIPIENT" -o printman.dump.age
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-printman-${{ github.run_id }}
+          path: printman.dump.age
+          retention-days: 7
+          if-no-files-found: error

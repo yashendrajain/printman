@@ -1,6 +1,6 @@
+begin;
 -- Printman Multi-Tenant SaaS Schema
 -- Run this in Supabase SQL Editor:
--- https://supabase.com/dashboard/project/vkbqetqiwdfugblsnioy/sql/new
 
 create extension if not exists pgcrypto;
 
@@ -108,8 +108,96 @@ alter table customers enable row level security;
 -- Private Storage bucket for temporary print files (auto-deleted after 15 minutes)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('prints', 'prints', false, 26214400, '{application/pdf,image/jpeg}')
-on conflict (id) do nothing;
+on conflict (id) do update set public=false,file_size_limit=excluded.file_size_limit,allowed_mime_types=excluded.allowed_mime_types;
 
 -- Optional legacy settings table kept for backward compatibility
 create table if not exists settings (id int primary key, data jsonb);
 alter table settings enable row level security;
+
+-- Existing installations may predate shop address fields.
+alter table shops add column if not exists address text not null default '';
+alter table shops add column if not exists city text not null default '';
+alter table shops add column if not exists pincode text not null default '';
+alter table orders add column if not exists request_id uuid;
+alter table orders add column if not exists request_hash text;
+alter table orders add column if not exists gateway_id text;
+alter table orders add column if not exists payment_id text;
+alter table orders add column if not exists submitted_utr text;
+alter table orders add column if not exists payee text;
+create unique index if not exists pm_request on orders(shop_id,request_id);
+create unique index if not exists pm_gateway on orders(gateway_id);
+create unique index if not exists pm_payment on orders(payment_id);
+create unique index if not exists pm_tracking on orders(key);
+create unique index if not exists pm_customer on customers(shop_id,phone);
+revoke all on shops,shop_users,orders,customers,expenses,password_resets,settings from anon,authenticated;
+-- A customer update and its order commit or roll back together.
+create or replace function public.pm_customer_update() returns trigger
+language plpgsql set search_path='' as $$
+begin
+ insert into public.customers(shop_id,name,phone,orders_count,pages_count,total_spent)
+ values(new.shop_id,new.name,new.phone,1,
+ (select sum((i->>'pages')::int*(i->>'copies')::int) from jsonb_array_elements(new.items) i),new.total)
+ on conflict(shop_id,phone) do update set name=excluded.name,
+ orders_count=customers.orders_count+1,pages_count=customers.pages_count+excluded.pages_count,
+ total_spent=customers.total_spent+excluded.total_spent,last_order_at=now();
+ return new;
+end $$;
+drop trigger if exists pm_new_order on orders;
+create trigger pm_new_order after insert on orders for each row execute function public.pm_customer_update();
+
+create or replace function public.pm_expired() returns table(name text)
+language sql stable set search_path='' as $$
+ select o.name from storage.objects o where bucket_id='prints'
+ and created_at <= now()-interval '15 minutes' order by created_at limit 500
+$$;
+create or replace function public.pm_uploaded(path text) returns timestamptz
+language sql stable set search_path='' as $$
+ select created_at from storage.objects where bucket_id='prints' and name=path
+$$;
+
+create or replace function public.pm_stats(sid uuid) returns jsonb
+language sql stable set search_path='' set timezone='Asia/Kolkata' as $$
+with live as (select * from public.orders where shop_id=sid and status<>'Cancelled'),
+m as (select date_trunc('month',now()) as start_at)
+select jsonb_build_object(
+ 'inc',coalesce(sum(total) filter(where paid and paid_at>=(select start_at from m)),0),
+ 'dues',coalesce(sum(total) filter(where not paid),0),
+ 'activeOrders',count(*) filter(where status<>'Delivered'),
+ 'pagesMonth',coalesce((select sum((i->>'pages')::int*(i->>'copies')::int) from live l cross join lateral jsonb_array_elements(l.items) i where l.at>=(select start_at from m)),0),
+ 'exp',coalesce((select sum(amount) from public.expenses where shop_id=sid and at>=(select start_at from m)),0),
+ 'repeats',(select count(*) from public.customers where shop_id=sid and orders_count>=2),
+ 'customers',(select count(*) from public.customers where shop_id=sid),
+ 'days',(select jsonb_object_agg(day,amount) from
+ (select paid_at::date as day,sum(total) as amount from live where paid and paid_at>=current_date-6 group by 1) d)
+) from live
+$$;
+
+create or replace function public.pm_page(sid uuid,kind text,term text,skip_rows int)
+returns jsonb language plpgsql stable set search_path='' as $$
+begin
+ if kind='orders' then
+ return (select coalesce(jsonb_agg(t),'[]') from (
+ select no,name,phone,at,status,items,paid,paid_at,total,pay_amount,payment_method,(gateway_id is not null) checkout_started,coalesce(utr,submitted_utr) utr
+ from public.orders where shop_id=sid and (term='' or strpos(lower(name||' '||phone||' #'||no),lower(term))>0)
+ order by (status in ('Delivered','Cancelled')),no desc limit 26 offset skip_rows) t);
+ elsif kind='customers' then
+ return (select coalesce(jsonb_agg(t),'[]') from (
+ select * from public.customers where shop_id=sid and (term='' or strpos(lower(name||' '||phone),lower(term))>0)
+ order by total_spent desc,id desc limit 26 offset skip_rows) t);
+ else
+ return (select coalesce(jsonb_agg(t),'[]') from (
+ select * from public.expenses where shop_id=sid order by id desc limit 26 offset skip_rows) t);
+ end if;
+end $$;
+
+create or replace function public.pm_shop(code text,title text,login text,pwh text) returns public.shops
+language plpgsql set search_path='' as $$
+declare s public.shops;
+begin
+ insert into public.shops(slug,name) values(code,title) returning * into s;
+ insert into public.shop_users(shop_id,email,password_hash) values(s.id,login,pwh);
+ return s;
+end $$;
+revoke execute on function pm_expired(),pm_uploaded(text),pm_stats(uuid),pm_page(uuid,text,text,int),pm_shop(text,text,text,text),pm_customer_update() from public,anon,authenticated;
+grant execute on function pm_expired(),pm_uploaded(text),pm_stats(uuid),pm_page(uuid,text,text,int),pm_shop(text,text,text,text) to service_role;
+commit;

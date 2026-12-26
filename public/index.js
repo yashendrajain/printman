@@ -1,0 +1,770 @@
+const $ = id => document.getElementById(id);
+const SHOP_SLUG = new URLSearchParams(location.search).get('shop') || '';
+let S = { slug: SHOP_SLUG, shop: 'Print Store', upi: '', bwS: 3, bwD: 5, coS: 10, coD: 18, staple: 5, spiral: 40 };
+let items = [], view = 'home', editIdx = 0, ctrl = null, msg = '', who = { name: '', phone: '' }, payMethod = 'counter', wasUnpaid = false, showPaidDone = false, pgDeadline = 0, sending = false, timer = null;
+
+const el = (tag, text, parent, cls) => {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = translate(text);
+  if (cls) e.className = cls;
+  if (parent) parent.append(e);
+  return e;
+};
+const btn = (text, parent, fn, cls) => {
+  const b = el('button', text, parent, cls);
+  b.type = 'button';
+  b.onclick = fn;
+  return b;
+};
+const svgEl = (html, parent, cls) => {
+  const wrap = document.createElement('span');
+  if (cls) wrap.className = cls;
+  wrap.innerHTML = html;
+  if (parent) parent.append(wrap);
+  return wrap;
+};
+
+/* Inline static SVG icons & illustrations (no external image links that break) */
+const ICO = {
+  back: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+  share: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>`,
+  addDoc: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>`,
+  colorVenn: `<svg width="28" height="28" viewBox="0 0 32 32"><circle cx="16" cy="11" r="7" fill="#ffe100" fill-opacity=".88"/><circle cx="11.5" cy="19.5" r="7" fill="#00b4d8" fill-opacity=".78"/><circle cx="20.5" cy="19.5" r="7" fill="#e6007e" fill-opacity=".76"/></svg>`,
+  bwVenn: `<svg width="28" height="28" viewBox="0 0 32 32"><circle cx="16" cy="11" r="7" fill="#c7cbd1" fill-opacity=".9"/><circle cx="11.5" cy="19.5" r="7" fill="#6b7280" fill-opacity=".82"/><circle cx="20.5" cy="19.5" r="7" fill="#2c3038" fill-opacity=".85"/></svg>`,
+  portrait: `<svg width="26" height="26" viewBox="0 0 28 28"><rect x="6" y="3" width="16" height="22" rx="2.5" fill="#4f9cf9"/><rect x="9.5" y="7" width="9" height="14" rx="1.5" fill="#fff" fill-opacity=".9"/><circle cx="14" cy="11.5" r="2.2" fill="#2f7ae5"/><path d="M10.5 19c0-2.2 1.6-3.6 3.5-3.6s3.5 1.4 3.5 3.6" fill="#2f7ae5"/></svg>`,
+  landscape: `<svg width="26" height="26" viewBox="0 0 28 28"><rect x="3" y="6" width="22" height="16" rx="2.5" fill="#4f9cf9"/><rect x="6.5" y="9" width="15" height="10" rx="1.5" fill="#fff" fill-opacity=".9"/><circle cx="12" cy="13.5" r="1.9" fill="#2f7ae5"/><path d="M9.5 18c0-1.6 1.1-2.6 2.5-2.6s2.5 1 2.5 2.6" fill="#2f7ae5"/></svg>`,
+  oneSide: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="5" y="3" width="14" height="18" rx="2" fill="#fff" stroke="#268018" stroke-width="1.8"/><line x1="8" y1="8" x2="16" y2="8" stroke="#268018" stroke-width="1.7" stroke-linecap="round"/><line x1="8" y1="12" x2="16" y2="12" stroke="#9ac891" stroke-width="1.7" stroke-linecap="round"/><line x1="8" y1="16" x2="13" y2="16" stroke="#9ac891" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  bothSide: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="12" height="16" rx="2" fill="#eef7ec" stroke="#68b058" stroke-width="1.6"/><rect x="9" y="3" width="12" height="16" rx="2" fill="#fff" stroke="#268018" stroke-width="1.8"/><line x1="12" y1="8" x2="18" y2="8" stroke="#268018" stroke-width="1.7" stroke-linecap="round"/><line x1="12" y1="12" x2="18" y2="12" stroke="#9ac891" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  clock: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#855b00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`,
+  shield: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>`,
+  bolt: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  upi: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
+  heroPrinter: `<svg viewBox="0 0 320 155" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <!-- soft background glow -->
+    <ellipse cx="160" cy="120" rx="115" ry="20" fill="#e9d889" fill-opacity="0.35"/>
+    <!-- floating photo strip left -->
+    <g transform="rotate(-14 68 96)">
+      <rect x="46" y="64" width="44" height="66" rx="4" fill="#fff" stroke="#e5e7eb" stroke-width="1.5"/>
+      <rect x="51" y="69" width="15" height="18" rx="1.5" fill="#d9eefc"/><circle cx="58.5" cy="75" r="3" fill="#8bb9d9"/><path d="M53.5 85c0-3 2-4.5 5-4.5s5 1.5 5 4.5" fill="#5e93b8"/>
+      <rect x="70" y="69" width="15" height="18" rx="1.5" fill="#d9eefc"/><circle cx="77.5" cy="75" r="3" fill="#8bb9d9"/><path d="M72.5 85c0-3 2-4.5 5-4.5s5 1.5 5 4.5" fill="#5e93b8"/>
+      <rect x="51" y="92" width="15" height="18" rx="1.5" fill="#d9eefc"/><circle cx="58.5" cy="98" r="3" fill="#8bb9d9"/><path d="M53.5 108c0-3 2-4.5 5-4.5s5 1.5 5 4.5" fill="#5e93b8"/>
+      <rect x="70" y="92" width="15" height="18" rx="1.5" fill="#d9eefc"/><circle cx="77.5" cy="98" r="3" fill="#8bb9d9"/><path d="M72.5 108c0-3 2-4.5 5-4.5s5 1.5 5 4.5" fill="#5e93b8"/>
+    </g>
+    <!-- floating mini graph card right -->
+    <g transform="rotate(10 255 98)">
+      <rect x="232" y="76" width="46" height="44" rx="4" fill="#fff" stroke="#e5e7eb" stroke-width="1.5"/>
+      <path d="M238 110l10-12 9 7 12-16 4 6v15h-35z" fill="#dbeafe"/>
+      <path d="M238 110l10-12 9 7 12-16 4 6" stroke="#3b82f6" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <!-- printer body -->
+    <rect x="82" y="0" width="156" height="70" rx="14" fill="#f3cb3b"/>
+    <rect x="82" y="42" width="156" height="28" rx="10" fill="#dfc04a"/>
+    <rect x="94" y="10" width="32" height="30" rx="5" fill="#caa841"/>
+    <circle cx="103" cy="19" r="3" fill="#268018"/>
+    <circle cx="103" cy="29" r="3" fill="#fef08a"/>
+    <rect x="111" y="17" width="10" height="4" rx="2" fill="#f9fafb" opacity=".8"/>
+    <rect x="111" y="27" width="10" height="4" rx="2" fill="#f9fafb" opacity=".8"/>
+    <rect x="142" y="18" width="52" height="6" rx="3" fill="#b79634" opacity=".65"/>
+    <!-- output slot -->
+    <rect x="106" y="54" width="108" height="12" rx="6" fill="#685b2c"/>
+    <!-- printed sheet -->
+    <g>
+      <rect x="116" y="60" width="88" height="76" rx="3" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.2"/>
+      <!-- pie chart -->
+      <circle cx="143" cy="92" r="18" fill="#268018"/>
+      <path d="M143 92 L143 74 A18 18 0 0 1 159 101 Z" fill="#f5c518"/>
+      <path d="M143 92 L159 101 A18 18 0 0 1 134 108 Z" fill="#d9e8d5"/>
+      <circle cx="143" cy="92" r="7" fill="#fff"/>
+      <!-- text bars -->
+      <rect x="169" y="76" width="26" height="5" rx="2.5" fill="#9ca3af"/>
+      <rect x="169" y="86" width="22" height="4.5" rx="2.2" fill="#d1d5db"/>
+      <rect x="169" y="95" width="25" height="4.5" rx="2.2" fill="#d1d5db"/>
+      <rect x="169" y="104" width="18" height="4.5" rx="2.2" fill="#e5e7eb"/>
+      <rect x="128" y="120" width="64" height="4.5" rx="2.2" fill="#e5e7eb"/>
+    </g>
+  </svg>`,
+  docsArt: `<svg viewBox="0 0 120 112" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <g transform="rotate(-10 48 60)">
+      <rect x="18" y="16" width="64" height="84" rx="6" fill="#eef4fb" stroke="#d5e2f0" stroke-width="1.5"/>
+      <circle cx="34" cy="34" r="7" fill="#3a86a8" opacity=".75"/>
+      <rect x="26" y="48" width="46" height="4" rx="2" fill="#cbd5e1"/>
+      <rect x="26" y="57" width="38" height="4" rx="2" fill="#dbe3ec"/>
+    </g>
+    <g transform="rotate(8 72 58)">
+      <rect x="44" y="14" width="64" height="86" rx="6" fill="#e6f4f1" stroke="#c8e3dc" stroke-width="1.5"/>
+      <rect x="52" y="24" width="44" height="16" rx="3" fill="#2d8a8a" opacity=".7"/>
+      <rect x="52" y="48" width="46" height="4" rx="2" fill="#b6d6cf"/>
+    </g>
+    <g>
+      <rect x="30" y="18" width="64" height="84" rx="6" fill="#ffffff" stroke="#e5e7eb" stroke-width="1.6"/>
+      <path d="M30 24a6 6 0 0 1 6-6h52a6 6 0 0 1 6 6v19H30V24z" fill="#6b3fa0"/>
+      <text x="62" y="35" text-anchor="middle" fill="#fff" font-size="11" font-weight="700" font-family="Inter,sans-serif">PDF</text>
+      <rect x="40" y="52" width="44" height="4.5" rx="2.2" fill="#d1d5db"/>
+      <rect x="40" y="62" width="38" height="4" rx="2" fill="#e5e7eb"/>
+      <rect x="40" y="71" width="42" height="4" rx="2" fill="#e5e7eb"/>
+      <rect x="40" y="80" width="30" height="4" rx="2" fill="#f1f5f9"/>
+    </g>
+  </svg>`,
+  passportArt: `<svg viewBox="0 0 120 104" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="8" y="24" width="30" height="36" rx="3" transform="rotate(-10 23 42)" fill="#eef2f6" stroke="#d1d5db"/>
+    <circle cx="22" cy="36" r="6" fill="#9ca3af"/>
+    <path d="M13 52c0-5 4-8 9-8s9 3 9 8" fill="#6b7280"/>
+    <rect x="82" y="24" width="30" height="36" rx="3" transform="rotate(10 97 42)" fill="#eef2f6" stroke="#d1d5db"/>
+    <circle cx="97" cy="36" r="6" fill="#9ca3af"/>
+    <path d="M88 52c0-5 4-8 9-8s9 3 9 8" fill="#6b7280"/>
+    <rect x="30" y="14" width="60" height="76" rx="8" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1.6"/>
+    <circle cx="60" cy="44" r="14" fill="#9ca3af"/>
+    <path d="M40 82c0-13 9-20 20-20s20 7 20 20" fill="#6b7280"/>
+  </svg>`,
+  photosArt: `<svg viewBox="0 0 120 104" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="26" y="10" width="68" height="84" rx="10" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1.6"/>
+    <rect x="34" y="18" width="52" height="58" rx="6" fill="#d9dfe7"/>
+    <circle cx="72" cy="32" r="7" fill="#fff"/>
+    <path d="M34 68l16-18 12 12 10-9 14 15v8H34v-8z" fill="#6b7280"/>
+    <rect x="44" y="82" width="32" height="4" rx="2" fill="#cbd5e1"/>
+  </svg>`
+};
+
+async function api(u, body, signal) {
+  const limit=AbortSignal.timeout(u==='/verify'?45000:18000);
+  signal=signal?AbortSignal.any([signal,limit]):limit;
+  const r = await fetch('/api' + u, body ? {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json',...(u==='/orders'?orderHeaders(body):{}) },
+    body: JSON.stringify(body),
+    signal
+  } : { signal });
+  const j = await r.json().catch(() => {throw Error('Unexpected server response. Retry.');});
+  if (!r.ok) throw Error(j.error || 'Network problem. Try again.');
+  return j;
+}
+
+function cost(i) {
+  const one = i.color ? S.coS : S.bwS, two = i.color ? S.coD : S.bwD, p = i.pages;
+  return Math.round(((i.duplex ? Math.floor(p / 2) * two + (p % 2) * one : p * one) + (S[i.bind] || 0)) * i.copies * 100) / 100;
+}
+const total = () => Math.round(items.reduce((a, i) => a + cost(i), 0) * 100) / 100;
+const totalPages = () => items.reduce((n, i) => n + i.pages * i.copies, 0);
+
+async function prepare(f) {
+  const c = el('canvas', null, null, 'prev');
+  if(f.size>25e6)throw Error('File is over 25 MB.');
+  if (f.type === 'application/pdf') {
+    const pdfjsLib=await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+    pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+    const task=pdfjsLib.getDocument({data:await f.arrayBuffer(),isEvalSupported:false});
+    task.onPassword=()=>task.destroy();
+    const d=await task.promise;
+    const pg=await d.getPage(1),base=pg.getViewport({scale:1}),v=pg.getViewport({scale:Math.min(.75,1400/Math.max(base.width,base.height))});
+    c.width = v.width; c.height = v.height;
+    await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
+    await d.destroy();return { blob: f, c, thumb: c.toDataURL('image/jpeg', 0.6) };
+  }
+  const im = await createImageBitmap(f);
+  const k = Math.min(1, 2500 / Math.max(im.width, im.height));
+  c.width = im.width * k; c.height = im.height * k;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+  return { blob, c, thumb: c.toDataURL('image/jpeg', 0.55) };
+}
+
+async function handleFiles(fileList) {
+  if(!ready||sending||!$('load').hidden)return;
+  const list = [...fileList].slice(0, Math.max(0, 10 - items.length));
+  if (!list.length) return toast('Up to 10 files per order.');
+  ctrl = new AbortController();
+  $('load').hidden = false;
+  msg = '';
+  for (const [n, f] of list.entries()) {
+    if (ctrl.signal.aborted) break;
+    $('count').textContent = `${n + 1}/${list.length} files`;
+    try {
+      const {blob,c,thumb}=await Promise.race([prepare(f),new Promise((_,reject)=>{
+        const stop=()=>reject(Error('File preview timed out or was cancelled.'));
+        AbortSignal.any([ctrl.signal,AbortSignal.timeout(25000)]).addEventListener('abort',stop,{once:true});
+      })]);
+      if (blob.size > 25e6) throw Error('File is over 25 MB.');
+      const u = await api('/upload-url', { shop: SHOP_SLUG || S.slug }, ctrl.signal);
+      const r = await fetch(u.url, { method: 'PUT', headers: { 'Content-Type': blob.type }, body: blob, signal: AbortSignal.any([ctrl.signal,AbortSignal.timeout(90000)]) });
+      if (!r.ok) throw Error('Upload failed.');
+      const v = await api('/verify', { id: u.id, name: f.name, shop: SHOP_SLUG || S.slug }, ctrl.signal);
+      items=[...items,{ ...v, name: f.name, c, thumb, copies: 1, color: false, duplex: false, land: c.width > c.height, bind: 'none' }];
+    } catch (x) {
+      if (!ctrl.signal.aborted) msg = f.name + ': ' + (x.message || 'Could not read this file.');
+    }
+  }
+  $('load').hidden = true;
+  if (items.length) {
+    editIdx = items.length - 1;
+    view = 'edit';
+  }
+  draw();
+}
+
+$('pick').onchange = e => { const l = [...e.target.files]; e.target.value = ''; handleFiles(l); };
+$('pickPhoto').onchange = e => { const l = [...e.target.files]; e.target.value = ''; handleFiles(l); };
+const abortUpload = () => ctrl && ctrl.abort();
+$('stop').onclick = abortUpload;
+$('stopX').onclick = abortUpload;
+
+function renderHome(root) {
+  // Hero banner
+  const hero = el('div', null, root, 'hero');
+  const top = el('div', null, hero, 'hero-top');
+  const backB = el('button', null, top, 'icon-btn');
+  backB.type = 'button';
+  backB.setAttribute('aria-label', 'Home');
+  svgEl(ICO.back, backB);
+  backB.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  language(top);
+  const shareB = el('button', null, top, 'icon-btn');
+  shareB.type = 'button';
+  shareB.setAttribute('aria-label', 'Share shop link');
+  svgEl(ICO.share, shareB);
+  shareB.onclick = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: S.shop, url: location.origin+location.pathname+location.search });
+      else { await navigator.clipboard.writeText(location.origin+location.pathname+location.search); msg = 'Shop link copied!'; draw(); setTimeout(() => { msg = ''; draw(); }, 2200); }
+    } catch {}
+  };
+
+  svgEl(ICO.heroPrinter, hero, 'hero-art');
+  el('h1', S.shop || 'Print Store', hero);
+  el('p', 'Secure prints at every stage', hero);
+
+  const pad = el('div', null, root, 'pad');
+  if (msg) el('section', msg, pad, 'err enter');
+
+  pickup(pad);
+  if(items.length)btn('Resume order ('+items.length+')',pad,()=>{view='edit';draw()},'pri');
+  if(!ready)btn('Retry loading shop',pad,()=>location.reload(),'pri');
+  // Documents Card (Active)
+  const doc = el('div', null, pad, 'svc-card active enter');
+  const db = el('div', null, doc, 'svc-body');
+  el('h2', 'Documents', db);
+  const ul = el('ul', null, db, 'svc-list');
+  el('li', `Price starting at ₹${S.bwS}/page`, ul);
+  el('li', 'Paper quality: 70 GSM', ul);
+  el('li', 'Single & double side prints', ul);
+  btn('Upload Files', db, () => $('pick').click(), 'pri');
+  svgEl(ICO.docsArt, doc, 'svc-art');
+
+  // Passport Photos Card (Badge)
+  const pp = el('div', null, pad, 'svc-card muted enter');
+  pp.style.animationDelay = '60ms';
+  el('span', 'Coming\nSoon', pp, 'svc-badge').style.whiteSpace = 'pre-line';
+  const ppb = el('div', null, pp, 'svc-body');
+  el('h2', 'Passport photos', ppb);
+  const pul = el('ul', null, ppb, 'svc-list');
+  el('li', 'Printed on glossy photo paper', pul);
+  el('li', 'Photo sets available: 8, 16, 32', pul);
+  el('li', 'Paper quality 210 GSM', pul);
+  btn('Notify', ppb, () => { msg = 'Passport photos are coming soon at the counter.'; draw(); }, 'btn-outline-green');
+  svgEl(ICO.passportArt, pp, 'svc-art');
+
+  // Photos Card (Active for photo uploads!)
+  const ph = el('div', null, pad, 'svc-card active enter');
+  ph.style.animationDelay = '110ms';
+  const phb = el('div', null, ph, 'svc-body');
+  el('h2', 'Photos', phb);
+  const phul = el('ul', null, phb, 'svc-list');
+  el('li', 'JPG, PNG & mobile camera photos', phul);
+  el('li', 'Auto portrait / landscape fit', phul);
+  el('li', 'Colour or B&W options', phul);
+  btn('Upload Photos', phb, () => $('pickPhoto').click(), 'btn-outline-green');
+  svgEl(ICO.photosArt, ph, 'svc-art');
+
+  // Bento Trust Row
+  const trust = el('div', null, pad, 'bento-trust enter');
+  trust.style.animationDelay = '150ms';
+  [
+    [ICO.bolt, 'Quick Pickup', 'Ready at counter'],
+    [ICO.shield, 'Auto-Deleted', 'Private & secure'],
+    [ICO.upi, 'Easy UPI', 'Or pay in cash']
+  ].forEach(([ico, t, sub]) => {
+    const m = el('div', null, trust, 'bento-mini');
+    svgEl(ico, m, 'emoji-ico');
+    el('strong', t, m);
+    el('span', sub, m);
+  });
+
+  btn('Quick actions · Ctrl / ⌘ K',pad,quick,'pill-ghost');
+  // Google Reviews Bento Card
+  const rev = el('div', null, pad, 'reviews-card enter');
+  rev.style.animationDelay = '190ms';
+  const rh = el('div', null, rev, 'reviews-head');
+  const gb = el('div', null, rh, 'g-badge');
+  const gl = el('span', 'G', gb, 'g-logo');
+  gl.style.color = '#4285f4';
+  const gt = el('div', null, gb);
+  el('strong', 'Google Reviews', gt).style.fontSize = '0.94rem';
+  el('div', 'Trusted by local customers', gt).className = 'review-meta';
+  el('span', '★ 4.9 / 5', rh, 'rating-pill');
+
+  const rt = el('div', null, rev, 'review-track');
+  [
+    ['Rohan M.', 'Scanned the QR, uploaded my PDF and got clean prints in 2 minutes. Super fast!'],
+    ['Priya S.', 'Clear pricing before ordering and double-side B&W saved me money on notes.'],
+    ['Amit K.', 'No USB drive needed anymore. Love that files are deleted after pickup.']
+  ].forEach(([author, quote]) => {
+    const ri = el('div', null, rt, 'review-item');
+    el('div', '★★★★★', ri, 'stars');
+    el('p', quote, ri);
+    el('div', author, ri, 'review-author');
+  });
+}
+
+function renderEdit(root, bar) {
+  const top = el('div', null, root, 'topbar');
+  const tl = el('div', null, top, 'topbar-left');
+  const backB = el('button', null, tl, 'icon-btn');
+  backB.type = 'button';
+  backB.setAttribute('aria-label', 'Back');
+  svgEl(ICO.back, backB);
+  backB.onclick = () => { view = 'home'; draw(); };
+
+  const addB = el('button', null, top, 'pill-outline');
+  addB.type = 'button';
+  svgEl(ICO.addDoc, addB);
+  el('span', 'Add files', addB);
+  addB.onclick = () => $('pick').click();
+
+  const pad = el('div', null, root, 'pad');
+  if (msg) el('section', msg, pad, 'err enter');
+
+  items.forEach((i, idx) => {
+    const wrap = el('div', null, pad, 'enter');
+    if (items.length > 1) {
+      wrap.style.marginBottom = '22px';
+    }
+
+    // Elevated preview card with top-right X remove
+    const pw = el('div', null, wrap, 'preview-wrap');
+    const pc = el('div', null, pw, 'preview-card');
+    pc.append(i.c);
+    const rx = el('button', '×', pc, 'preview-close');
+    rx.type = 'button';
+    rx.setAttribute('aria-label', 'Remove file');
+    rx.onclick = () => {
+      removeItems(i);
+    };
+    el('div', i.name, wrap, 'file-chip-name');
+
+    // Copies card with green stepper
+    const cc = el('section', null, wrap, 'copies-card');
+    const cl = el('div', null, cc);
+    el('div', 'Number of copies', cl, 'copies-title');
+    el('small', `File ${idx + 1} (${i.pages} ${i.pages === 1 ? 'page' : 'pages'})`, cl);
+    const st = el('div', null, cc, 'stepper');
+    const mB = btn('−', st, () => { if (i.copies > 1) { i.copies--; draw(); } });
+    mB.disabled = i.copies < 2;
+    el('span', String(i.copies), st);
+    const pB = btn('+', st, () => { if (i.copies < 100) { i.copies++; draw(); } });
+    pB.disabled = i.copies > 99;
+
+    // Options card with icon tiles
+    const oc = el('section', null, wrap);
+
+    el('div', 'Choose print color', oc, 'opt-label');
+    const ct = el('div', null, oc, 'tiles');
+    [
+      [true, ICO.colorVenn, 'Coloured', `₹${S.coS}/page`],
+      [false, ICO.bwVenn, 'B & W', `₹${S.bwS}/page`]
+    ].forEach(([val, ico, label, sub]) => {
+      const b = el('button', null, ct, 'tile' + (i.color === val ? ' on' : ''));
+      b.type = 'button';
+      svgEl(ico, b, 'tile-ico');
+      const tx = el('span', null, b, 'tile-text');
+      el('b', label, tx);
+      el('small', sub, tx);
+      b.onclick = () => { i.color = val; draw(); };
+    });
+
+    el('div', 'Choose print orientation', oc, 'opt-label spaced');
+    const ot = el('div', null, oc, 'tiles');
+    [
+      [false, ICO.portrait, 'Portrait', '8.3 × 11.7 in'],
+      [true, ICO.landscape, 'Landscape', '11.7 × 8.3 in']
+    ].forEach(([val, ico, label, sub]) => {
+      const b = el('button', null, ot, 'tile' + (i.land === val ? ' on' : ''));
+      b.type = 'button';
+      svgEl(ico, b, 'tile-ico');
+      const tx = el('span', null, b, 'tile-text');
+      el('b', label, tx);
+      el('small', sub, tx);
+      b.onclick = () => { i.land = val; draw(); };
+    });
+
+    el('div', 'Choose print sides', oc, 'opt-label spaced');
+    const dt = el('div', null, oc, 'tiles');
+    [
+      [false, ICO.oneSide, 'One side', `₹${i.color ? S.coS : S.bwS}/page`],
+      [true, ICO.bothSide, 'Both sides', `₹${i.color ? S.coD : S.bwD}/sheet`]
+    ].forEach(([val, ico, label, sub]) => {
+      const b = el('button', null, dt, 'tile' + (i.duplex === val ? ' on' : ''));
+      b.type = 'button';
+      svgEl(ico, b, 'tile-ico');
+      const tx = el('span', null, b, 'tile-text');
+      el('b', label, tx);
+      el('small', sub, tx);
+      b.onclick = () => { i.duplex = val; draw(); };
+    });
+
+    el('div', 'Binding (per copy)', oc, 'opt-label spaced');
+    const bt = el('div', null, oc, 'tiles three');
+    [
+      ['none', 'None', '₹0'],
+      ['staple', 'Staple', `₹${S.staple}`],
+      ['spiral', 'Spiral', `₹${S.spiral}`]
+    ].forEach(([val, label, sub]) => {
+      const b = el('button', null, bt, 'tile compact' + (i.bind === val ? ' on' : ''));
+      b.type = 'button';
+      const tx = el('span', null, b, 'tile-text');
+      el('b', label, tx);
+      el('small', sub, tx);
+      b.onclick = () => { i.bind = val; draw(); };
+    });
+  });
+
+  // Sticky Bottom Bar
+  bar.hidden = false;
+  const sum = el('div', null, bar, 'bar-sum');
+  el('small', `Total ${totalPages()} ${totalPages() === 1 ? 'page' : 'pages'}`, sum);
+  el('div', '₹' + total(), sum, 'big');
+  btn('Go to checkout ▸', bar, () => { view = 'pay'; msg = ''; window.scrollTo(0, 0); draw(); }, 'pri bar-cta');
+}
+
+function renderCheckout(root, bar) {
+  const top = el('div', null, root, 'topbar');
+  const tl = el('div', null, top, 'topbar-left');
+  const backB = el('button', null, tl, 'icon-btn');
+  backB.type = 'button';
+  backB.setAttribute('aria-label', 'Back');
+  svgEl(ICO.back, backB);
+  backB.onclick = () => { view = 'edit'; draw(); };
+  el('h1', 'Checkout', tl, 'topbar-title');
+
+  btn('Clear cart', top, () => { removeItems(); }, 'pill-ghost');
+
+  const pad = el('div', null, root, 'pad');
+  if (msg) el('section', msg, pad, 'err enter');
+
+  // Order summary card
+  const s = el('section', null, pad, 'enter');
+  const bn = el('div', null, s, 'co-banner');
+  svgEl(ICO.clock, bn, 'co-icon');
+  const bt = el('div', null, bn);
+  el('h2', 'Ready at counter', bt).style.margin = '0';
+  el('small', `${totalPages()} ${totalPages() === 1 ? 'page' : 'pages'} • ${items.length} ${items.length === 1 ? 'file' : 'files'}`, bt);
+  el('div', 'Files are encrypted in transit and automatically deleted after 15 minutes or once delivered.', s, 'co-note');
+
+  items.forEach((i, idx) => {
+    const row = el('div', null, s, 'co-item');
+    const th = el('div', null, row, 'co-thumb');
+    if (i.thumb) {
+      const im = el('img', null, th);
+      im.src = i.thumb;
+      im.alt = '';
+    }
+    const info = el('div', null, row, 'co-info');
+    el('div', i.name, info, 'co-name');
+    const bindTxt = i.bind !== 'none' ? `, ${i.bind}` : '';
+    el('div', `${i.pages} pg × ${i.copies}, ${i.color ? 'Coloured' : 'B & W'}, ${i.land ? 'Landscape' : 'Portrait'}, ${i.duplex ? 'Both sides' : 'One side'}${bindTxt}`, info, 'co-meta');
+    btn('Remove', info, () => {
+      removeItems(i);
+    }, 'link-remove');
+
+    const right = el('div', null, row, 'co-right');
+    btn('Edit', right, () => { editIdx = idx; view = 'edit'; window.scrollTo(0, 0); draw(); }, 'btn-edit');
+    el('div', '₹' + cost(i), right, 'co-price');
+  });
+
+  pickup(s);
+  // Customer details card
+  const d = el('section', null, pad, 'enter');
+  d.style.animationDelay = '60ms';
+  el('h2', 'Your details', d);
+  for (const [k, label, ph, mode] of [
+    ['name', 'Full name', 'Enter your name', 'text'],
+    ['phone', 'Mobile number', '10-digit mobile number', 'numeric']
+  ]) {
+    const lbl = el('label', label, d);
+    const n = el('input', null, lbl);
+    n.placeholder = ph;
+    n.autocomplete=k==='phone'?'tel-national':'name';n.inputMode = mode;
+    n.value = who[k];
+    n.maxLength = k === 'phone' ? 10 : 60;
+    n.oninput = () => { if(k==='phone')n.value=n.value.replace(/\D/g,'');who[k] = n.value; };
+  }
+
+  // Payment method selector card
+  const pm = el('section', null, pad, 'enter');
+  pm.style.animationDelay = '110ms';
+  el('h2', 'Choose payment method', pm);
+  const pTiles = el('div', null, pm, 'tiles');
+  if (!S.upi&&payMethod==='upi') payMethod = 'counter';
+  const methods = [];
+  if(S.razorpay)methods.push(['razorpay',ICO.upi,'Razorpay','UPI, cards & more']);
+  if (S.upi) methods.push(['upi', ICO.upi, 'UPI Online', 'Direct to shop UPI']);
+  methods.push(['counter', ICO.clock, 'Pay at Counter', 'Cash / QR on pickup']);
+  methods.forEach(([val, ico, label, sub]) => {
+    const b = el('button', null, pTiles, 'tile' + (payMethod === val ? ' on' : ''));
+    b.type = 'button';
+    svgEl(ico, b, 'tile-ico');
+    const tx = el('span', null, b, 'tile-text');
+    el('b', label, tx);
+    el('small', sub, tx);
+    b.onclick = () => { payMethod = val; draw(); };
+  });
+  if (payMethod === 'upi') {
+    el('small', 'Pay the exact amount and wait for confirmation from the shop.', pm).style.display = 'block';
+    pm.lastChild.style.marginTop = '8px';
+  }
+
+  // Fixed checkout bottom bar
+  bar.hidden = false;
+  const meta = el('div', null, bar, 'bar-checkout-meta');
+  el('small', 'Pay using', meta);
+  el('b', payMethod==='razorpay'?'Razorpay':payMethod === 'upi' ? 'UPI Online' : 'Pay at Counter', meta);
+
+  const place = el('button', null, bar, 'pri bar-place');
+  place.type = 'button';
+  place.disabled = sending;
+  const pl = el('span', null, place, 'bar-place-left');
+  el('strong', '₹' + total(), pl);
+  el('span', 'TOTAL', pl);
+  el('span', sending ? 'Placing…' : (payMethod !== 'counter' ? 'Proceed to Pay ▸' : 'Place Order ▸'), place);
+  place.onclick = async () => {
+    if(sending)return;
+    if(items.some(i=>i.expiresAt<=Date.now()))return toast('File expired. Remove it and upload again.');
+    sending = true;
+    msg = '';
+    draw();
+    try {
+      const { key } = await api('/orders', {
+        ...who,
+        shop: SHOP_SLUG || S.slug,
+        paymentMethod: payMethod,
+        total: total(),
+        items: items.map(({ c, thumb, ...rest }) => rest)
+      });
+      items = [];document.querySelector('.pm-toast')?.remove();
+      wasUnpaid = payMethod !== 'counter';
+      showPaidDone = false;
+      history.replaceState({},'',location.pathname+location.search+'#'+key);
+      $('app').inert=false;$('bar').hidden=true;$('app').textContent='Loading order…';
+      view = 'done';
+      sending = false;
+      return track();
+    } catch (x) {
+      msg = x.message;toast(msg);
+    }
+    sending = false;
+    draw();
+  };
+}
+
+function paint() {
+  const a = $('app'), bar = $('bar');
+  a.textContent = '';
+  bar.textContent = '';
+  bar.hidden = true;
+  if (view === 'home') renderHome(a);
+  else if (view === 'edit') renderEdit(a, bar);
+  else if (view === 'pay') renderCheckout(a, bar);
+  a.inert=sending;
+  if(!ready)a.querySelectorAll('.svc-card button').forEach(b=>b.disabled=true);
+}
+
+let tracked='',trackSeq=0;
+async function track() {
+  if(gatewayOpen)return;const seq=++trackSeq;
+  clearTimeout(timer);
+  if(document.hidden){timer=setTimeout(track,8000);return}
+  const k = location.hash.slice(1);
+  $('app').inert=false;
+  if(!k)return;
+  if(!/^[a-f0-9-]{36}$/i.test(k)){location.replace(location.pathname+location.search);return}
+  try {
+    const o = await api('/track/' + encodeURIComponent(k));
+    if(seq!==trackSeq||location.hash.slice(1)!==k||gatewayOpen)return;
+    const signature=JSON.stringify([k,o.status,o.paid,o.utr,o.expired,showPaidDone]);
+    if(tracked===signature&&!showPaidDone){
+      if(!o.paid||!['Delivered','Cancelled'].includes(o.status))timer=setTimeout(track,6000);
+      return;
+    }
+    if(o.paid||o.expired)document.querySelector('.pm-toast')?.remove();
+    if (o.shop) S.shop = o.shop;
+    if (o.upi !== undefined) S.upi = o.upi;
+    const payAmt = Number(o.pay_amount || o.total).toFixed(2);
+    const isUpi = o.payment_method === 'upi' && !!S.upi;
+
+    // Trigger celebration confirmation when payment flips from unpaid → paid
+    if (o.paid && wasUnpaid) {
+      wasUnpaid = false;
+      showPaidDone = true;
+    } else if (!o.paid) {
+      wasUnpaid = true;
+    }
+
+    if (o.paid||o.expired||o.status==='Cancelled'||document.activeElement?.id !== 'utr') {
+      tracked=signature;
+      const a = $('app');
+      a.textContent = '';
+      $('bar').hidden = true;
+      window.scrollTo(0, 0);
+
+      const top = el('div', null, a, 'topbar');
+      const tl = el('div', null, top, 'topbar-left');
+      el('h1', S.shop || 'Print Store', tl, 'topbar-title');
+
+      const pad = el('div', null, a, 'pad');
+
+      // Animated Payment Successful interstitial before Order Status
+      if (showPaidDone) {
+        tracked="";
+        const sc = el('section', null, pad, 'enter');
+        sc.style.textAlign = 'center';
+        sc.style.padding = '32px 20px';
+        const badge = el('div', '✓', sc);
+        badge.style.cssText = 'width:68px;height:68px;border-radius:999px;background:var(--green);color:#fff;font-size:2.2rem;font-weight:800;display:flex;align-items:center;justify-content:center;margin:0 auto 14px;box-shadow:0 10px 26px rgba(38,128,24,0.3)';
+        el('h2', 'Payment done successfully!', sc).style.fontSize = '1.35rem';
+        el('p', `Order #${o.no} • ₹${payAmt} confirmed`, sc).style.color = 'var(--muted)';
+        btn('View Order Status →', sc, () => { showPaidDone = false; track(); }, 'pri').style.width = '100%';
+        timer = setTimeout(() => { showPaidDone = false; track(); }, 2800);
+        return;
+      }
+
+      const s = el('section', null, pad, 'enter');
+      const waitingUpi = isUpi && !o.paid && o.status !== 'Cancelled';
+
+      if(o.expired&&!o.paid&&o.status==='New'){
+        el('h2','Order #'+o.no+' · Upload expired',s);
+        el('p','Contact the shop before paying or uploading again.',s);
+      }else if(o.payment_method==='razorpay'&&!o.paid&&o.status!=='Cancelled'){
+        el('h2','Order #'+o.no,s);
+        el('p',S.shop+' · ₹'+payAmt,s);
+        el('p','If you already paid, wait for confirmation before retrying.',s,'co-note');
+        if(!o.expired){const pay=btn('Pay ₹'+payAmt+' with Razorpay',s,()=>payOnline(k,o,pay),'pri')}
+        btn('Check payment status',s,()=>{tracked='';track()},'btn-outline-green');
+      }else if (waitingUpi&&!o.expired) {
+        const params = `pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${payAmt}&cu=INR&tn=${encodeURIComponent('Printman Order ' + o.no)}`;
+        const upiHref = o.upiUrl || `upi://pay?${params}`;
+
+        // Remove underlying card when showing Razorpay-style payment gateway modal
+        s.remove();
+        const back = el('div', null, a, 'pg-backdrop');
+        const modal = el('div', null, back, 'pg-modal');
+
+        const head = el('div', null, modal, 'pg-head');
+        const htop = el('div', null, head, 'pg-head-top');
+        el('span', 'Printman Pay • UPI', htop, 'pg-secure');
+        el('span', `Order #${o.no}`, htop, 'pg-shop');
+        el('div', S.shop || 'Print Store', head, 'pg-shop');
+        const ar = el('div', null, head, 'pg-amt-row');
+        el('div', '₹' + payAmt, ar, 'pg-amt');
+        btn('Close',ar,()=>{back.remove();el('p','Order #'+o.no+' · Payment pending',pad);btn('Resume UPI',pad,()=>{tracked='';track()},'pri')},'pill-ghost');
+
+        const body = el('div', null, modal, 'pg-body');
+
+        if (o.upiQr) {
+          const qw = el('div', null, body, 'pg-qr-wrap');
+          const im = el('img', null, qw);
+          im.src = o.upiQr;
+          im.alt = 'Dynamic UPI QR';
+          el('small', 'Scan with GPay, PhonePe, Paytm or any UPI app', qw);
+        }
+
+        // 1-tap UPI app intent buttons
+        const apps = el('div', null, body, 'pg-apps');
+        [
+          ['GPay', `tez://upi/pay?${params}`],
+          ['PhonePe', `phonepe://pay?${params}`],
+          ['Paytm', `paytmmp://pay?${params}`]
+        ].forEach(([lbl, href]) => {
+          const ab = el('a', lbl, apps, 'pg-app-btn');
+          ab.href = href;
+        });
+
+        const anyApp = el('a', `Pay ₹${payAmt} with Any UPI App →`, body, 'btn pri');
+        anyApp.style.width = '100%';
+        anyApp.href = upiHref;
+
+        const copyRow = el('div', null, body, 'row');
+        el('small', `UPI ID: ${S.upi}`, copyRow);
+        const copyB = btn('Copy UPI ID', copyRow, async () => {
+          try {
+            await navigator.clipboard.writeText(S.upi);
+            copyB.textContent = 'Copied! ✓';
+            setTimeout(() => { copyB.textContent = 'Copy UPI ID'; }, 2000);
+          } catch {}
+        }, 'btn-outline-green');
+
+        const listen = el('div', null, body, 'pg-listen');
+        el('span', null, listen, 'status-dot');
+        el('span', o.utr ? 'Reference sent! Verifying payment…' : 'Listening for payment confirmation…', listen);
+
+        const n = el('input', null, body);
+        n.id = 'utr';
+        n.placeholder = '12-digit UPI reference (UTR)';
+        n.inputMode = 'numeric';
+        n.maxLength = 12;
+        n.value = o.utr || '';
+        const er = el('p', '', body, 'err');
+        er.style.margin = '6px 0';
+        btn('Submit reference for review', body, async () => {
+          try {
+            await api(`/track/${encodeURIComponent(k)}/utr`, { utr: n.value });
+            n.blur();
+            document.activeElement.blur();
+            track();
+          } catch (x) {
+            er.textContent = x.message;
+          }
+        }, 'btn-outline-green').style.width = '100%';
+
+        el('div', 'A reference alone does not confirm payment.', modal, 'pg-foot');
+      } else {
+        const sp = el('div', null, s, 'status-pill');
+        el('span', null, sp, 'status-dot');
+        el('span', o.status, sp);
+
+        el('div', 'Order #' + o.no, s, 'big');
+        el('p', `Total ₹${o.total} • ${o.paid ? 'Payment done successfully ✓' : o.status==='Cancelled'?'Cancelled':'Pay at counter'}`, s).style.color = o.paid ? 'var(--green)' : 'var(--muted)';
+
+        if (o.status !== 'Cancelled') {
+          const idx = ['New', 'Printing', 'Ready', 'Delivered'].indexOf(o.status);
+          const ts = el('div', null, s, 'track-steps');
+          ['Received', 'Printing', 'Ready', 'Picked up'].forEach((label, n) => {
+            el('div', label, ts, 'track-step' + (n <= idx ? ' done' : ''));
+          });
+        }
+
+        if (o.paid) {
+          el('div', `Payment confirmed${o.utr ? ' (UTR ' + o.utr + ')' : ''}. Show Order #${o.no} at the counter.`, s, 'co-note');
+        } else if (o.status !== 'Cancelled') {
+          el('div', `Please pay ₹${o.total} at the counter when picking up your prints.`, s, 'co-note');
+        }
+      }
+
+      btn('Start new order', pad, () => { location.href = SHOP_SLUG ? '/?shop=' + encodeURIComponent(SHOP_SLUG) : '/'; }, 'btn-outline-green').style.width = '100%';
+    }
+    timer = setTimeout(track, (!o.paid && isUpi) ? 3500 : 10000);
+    return;
+  } catch (x) {
+    if(location.hash.slice(1)!==k)return;tracked='';$('app').textContent = x.message;
+  }
+  timer = setTimeout(track, 10000);
+}
+
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&location.hash)track()});
+api(SHOP_SLUG ? '/shop/' + encodeURIComponent(SHOP_SLUG) + '/settings' : '/settings').then(s => {
+  document.documentElement.lang=lang;ready=true;S = s;
+  document.title = s.shop || 'Print Store';
+  location.hash ? track() : draw();
+}).catch(x => {
+  if(location.hash)return track();msg = x.message || 'Could not load shop prices.';
+  draw();
+});

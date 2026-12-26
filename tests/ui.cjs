@@ -1,0 +1,35 @@
+const {JSDOM}=require('jsdom');
+const fs=require('fs'),assert=require('assert/strict');
+const read=n=>fs.readFileSync('public/'+n,'utf8');
+const shop={shop:'Print Man',name:'Print Man',address:'Block 12',city:'Ahmedabad',pincode:'380001',slug:'test',bwS:3,bwD:5,coS:10,coD:18,staple:5,spiral:40,upi:'shop@upi',razorpay:true};
+async function test(n,script){
+ const doc=new JSDOM(read(n+'.html'),{pretendToBeVisual:true,url:'https://test.local/',runScripts:'outside-only'});
+ const w=doc.window;w.Response=Response;w.AbortSignal=AbortSignal;w.scrollTo=()=>{};w.matchMedia=()=>({matches:true});
+ w.fetch=async u=>Response.json(u.endsWith('/settings')?shop:u.endsWith('/me')?{shop}:{shop,stats:{},orders:[],expenses:[],customers:[],role:'owner'});
+ const code=read('ui.js')+'\n'+(n==='index'?read('customer.js'):'')+'\n'+read(n+'.js');
+ await w.eval(code+'\n;(async()=>{await new Promise(r=>setTimeout(r,20));'+script+'})()');
+ doc.window.close();
+}
+(async()=>{
+await test('index',`
+const choose=document.querySelector('select');choose.value='gu';choose.onchange();
+if(!document.body.textContent.includes('ફાઇલ અપલોડ કરો')||!document.querySelector('.pm-address').href.includes('Block'))throw Error('Language or address');
+items=[{c:document.createElement('canvas'),name:'file.jpg',pages:1,copies:1,bind:'none',expiresAt:Date.now()+60000}];view='edit';draw();
+document.querySelector('.bar-cta').click();
+document.querySelector('.link-remove').click();document.querySelector('.pm-toast button').click();
+if(!document.querySelector('.bar-place'))throw Error('Undo');
+payMethod='razorpay';who={name:'Test',phone:'1234567890'};
+window.fetch=async u=>Response.json(u==='/api/orders'?{key:'11111111-1111-4111-8111-111111111111'}:{payment_method:'razorpay',no:12,shop:'Test',total:3,paid:false,status:'New'});
+await document.querySelector('.bar-place').onclick();
+if($('app').inert||!$('app').textContent.includes('with Razorpay'))throw Error('Checkout inactive');
+window.fetch=async()=>Response.json({payment_method:'razorpay',no:12,shop:'Test',total:3,paid:true,status:'New'});
+await track();
+if(!$('app').textContent.includes('ચુકવણી સફળ થઈ!'))throw Error('Payment confirmation');
+console.log('customer checkout OK');`);
+await test('admin',`
+if(document.querySelector('textarea').value!=='Block 12')throw Error('Address');
+stage='dashboard';tab='Settings';await loadDashboard();
+if(document.querySelector('textarea').value!=='Block 12')throw Error('Settings');
+for(tab of ['Dashboard','Orders','Customers','QR'])render();
+console.log('admin OK');`)
+})().catch(e=>{console.error(e);process.exit(1)})

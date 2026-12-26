@@ -2004,3 +2004,44 @@ label {
   color: var(--subtle);
   padding: 0 16px 14px;
 }
+
+/* Motion and layout refinements retain the original palette. */
+body{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+h1,h2,h3{text-wrap:balance}
+button,input,select,textarea,.tile,.form-grid>*{min-width:0;max-width:100%}
+button,a,select{touch-action:manipulation}
+button:active:not(:disabled){transform:scale(.98)}
+button,select,section,.svc-card,.pg-modal,.pm-menu{corner-shape:squircle}
+textarea,.pm-language{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line-strong);border-radius:12px;padding:10px}
+textarea{width:100%;min-height:94px;resize:vertical;display:block;margin-top:6px}
+.pm-language{position:relative;z-index:2;font-weight:600;font-size:.89rem;max-width:45%}
+.pm-address{display:block;color:var(--green-dark);line-height:1.5;font-weight:600;text-decoration:underline;text-underline-offset:3px;margin:12px 0;white-space:pre-line}
+.pm-toast,.pm-menu{box-shadow:0 10px 40px #14210c26;border-radius:18px;z-index:200;border:none}
+.pm-toast{position:fixed;left:50%;bottom:calc(105px + env(safe-area-inset-bottom));transform:translateX(-50%);padding:12px 18px;width:max-content;max-width:92vw;background:var(--ink);color:white;touch-action:pan-y}
+.pm-toast button{color:white;background:transparent;border:none;margin-left:10px;text-decoration:underline}
+.pm-menu{margin:auto;width:min(400px,92vw);padding:18px}
+.pm-menu::backdrop{background:#10132366;backdrop-filter:blur(4px)}
+.pm-menu button{display:block;width:100%;text-align:left;margin-top:6px}
+.pm-menu button:is(:hover,:focus-visible){background:var(--green-soft)}
+.pm-skeleton{max-width:580px;margin:auto;padding:16px;min-height:80vh}
+.pm-skeleton i{display:block;height:170px;border-radius:20px;margin-bottom:18px;background:linear-gradient(100deg,#e7e9ed 30%,#f7f8fa 50%,#e7e9ed 70%);background-size:300% 100%;animation:pm-load 1.4s linear infinite}
+.pm-skeleton i:first-child{background-color:var(--cream-mid);height:220px}
+@keyframes pm-load{to{background-position:-150% 0}}
+.pg-modal{max-height:calc(100dvh - 32px);overscroll-behavior:contain}
+.pg-qr-wrap img,.co-thumb img,.qr-standee img{aspect-ratio:1;animation:pm-focus .24s ease-out}
+@keyframes pm-focus{from{filter:blur(7px);opacity:.5}}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.18s}
+.pm-steady .enter{animation:none}
+@media(max-width:560px){
+ .form-grid.two{grid-template-columns:minmax(0,1fr)}
+ .tiles .tile{padding-inline:8px}
+ .saas-topbar,.ord-item,.bar,.topbar{gap:8px}
+ .saas-topbar{flex-wrap:wrap}
+ .saas-bnav-btn{min-width:0;font-size:clamp(10px,2.8vw,12px)}
+ .pm-language{max-width:40%}
+ input,textarea{font-size:16px}
+ .pg-apps{flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after,::view-transition-old(root),::view-transition-new(root){transition-duration:0s!important;animation-duration:.001ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}
+}
