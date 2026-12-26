@@ -723,10 +723,52 @@ async function track() {
           const im = el('img', null, qw);
           im.src = o.upiQr;
           im.alt = 'Dynamic UPI QR';
-          el('small', isMobile ? 'Scan or tap your UPI app below' : 'Scan this QR with GPay, PhonePe or Paytm on your phone', qw);
+          el('small', isMobile ? 'Scan with another phone, or tap Save QR & upload inside GPay/PhonePe.' : 'Scan this QR with GPay, PhonePe or Paytm on your phone.', qw);
+          const dlQr = btn('Save QR Image', qw, () => {
+            const dl = document.createElement('a');
+            dl.href = o.upiQr;
+            dl.download = `printman-order-${o.no}-qr.png`;
+            dl.click();
+          }, 'btn-outline-green');
+          dlQr.style.cssText = 'display:block;margin:8px auto 0;padding:6px 14px;font-size:0.78rem';
         }
 
-        // OS-aware 1-tap UPI app intent buttons (Android intent:// + iOS custom schemes)
+        // Primary 100%-reliable flow (works on BOTH personal & business UPI IDs — never blocked by PhonePe/GPay)
+        const manualBox = el('div', null, body);
+        manualBox.style.cssText = 'background:#f4f8f3;border:1.5px solid #c5e3bf;border-radius:14px;padding:12px;margin-bottom:12px';
+        const mTitle = el('div', 'Recommended: Pay by UPI ID (No bank block)', manualBox);
+        mTitle.style.cssText = 'font-size:0.78rem;font-weight:800;color:var(--green);margin-bottom:6px';
+        const vpaRow = el('div', null, manualBox, 'row');
+        vpaRow.style.cssText = 'margin-top:0;flex-wrap:nowrap;gap:8px';
+        const vpaTxt = el('code', S.upi, vpaRow);
+        vpaTxt.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:0.82rem;font-weight:700';
+        const copyVpa = btn('Copy UPI', vpaRow, async () => {
+          try {
+            await navigator.clipboard.writeText(S.upi);
+            copyVpa.textContent = 'Copied! ✓';
+            setTimeout(() => { copyVpa.textContent = 'Copy UPI'; }, 2000);
+          } catch {}
+        }, 'pri');
+        copyVpa.style.cssText = 'padding:8px 12px;font-size:0.78rem;white-space:nowrap';
+
+        const amtRow = el('div', null, manualBox, 'row');
+        amtRow.style.cssText = 'margin-top:8px;flex-wrap:nowrap;gap:8px;align-items:center';
+        el('small', `Exact amount: ₹${payAmt}`, amtRow).style.cssText = 'flex:1;font-weight:700;color:var(--ink)';
+        const copyAmt = btn('Copy Amount', amtRow, async () => {
+          try {
+            await navigator.clipboard.writeText(payAmt);
+            copyAmt.textContent = 'Copied! ✓';
+            setTimeout(() => { copyAmt.textContent = 'Copy Amount'; }, 2000);
+          } catch {}
+        }, 'btn-outline-green');
+        copyAmt.style.cssText = 'padding:5px 10px;font-size:0.75rem;white-space:nowrap';
+
+        const stepsNote = el('small', '1. Copy UPI ID  →  2. Open GPay/PhonePe/Paytm & pay  →  3. Enter 12-digit UTR below', manualBox);
+        stepsNote.style.cssText = 'display:block;margin-top:8px;font-size:0.72rem;color:var(--muted);line-height:1.35';
+
+        // Secondary direct app intent row (works smoothly with Merchant / Business UPI IDs)
+        const appNote = el('small', 'Direct app open (for Business/Merchant UPI IDs):', body);
+        appNote.style.cssText = 'display:block;text-align:center;color:var(--muted);margin:10px 0 6px;font-size:0.73rem;font-weight:600';
         const apps = el('div', null, body, 'pg-apps');
         const appLinks = isAndroid ? [
           ['GPay', `intent://pay?${params}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`],
@@ -743,23 +785,23 @@ async function track() {
           if (!isMobile) {
             ab.onclick = e => {
               e.preventDefault();
-              hint.textContent = 'Open this link on your phone or scan the QR code above with ' + lbl + '.';
+              hint.textContent = 'Open on your phone or scan the QR code above with ' + lbl + '.';
             };
           }
         });
 
-        const anyApp = el('a', `Pay ₹${payAmt} with Any UPI App →`, body, 'btn pri');
+        const anyApp = el('a', `Open Any UPI App (₹${payAmt})`, body, 'btn btn-outline-green');
         anyApp.style.width = '100%';
         anyApp.href = upiHref;
         if (!isMobile) {
           anyApp.onclick = e => {
             e.preventDefault();
-            hint.textContent = 'UPI apps only open on phones — scan the QR code above to pay.';
+            hint.textContent = 'UPI apps only open on phones — scan the QR code or copy the UPI ID above.';
           };
         }
 
-        const hint = el('small', isMobile ? 'If your bank shows a limit error on a QR/link, copy the UPI ID below and pay ₹' + payAmt + ' directly in GPay or PhonePe.' : 'UPI apps only open on phones — scan the QR code above or pay via the UPI ID below.', body);
-        hint.style.cssText = 'display:block;text-align:center;color:var(--muted);margin-top:8px;font-size:0.74rem';
+        const hint = el('small', 'Note: PhonePe/GPay often block web-opened links for personal UPI IDs. Using Copy UPI ID above always works.', body);
+        hint.style.cssText = 'display:block;text-align:center;color:var(--muted);margin-top:6px;font-size:0.71rem;line-height:1.35';
 
         const copyRow = el('div', null, body, 'row');
         el('small', `UPI ID: ${S.upi}`, copyRow);
