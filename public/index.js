@@ -650,8 +650,12 @@ async function track() {
         if(!o.expired){const pay=btn('Pay ₹'+payAmt+' with Razorpay',s,()=>payOnline(k,o,pay),'pri')}
         btn('Check payment status',s,()=>{tracked='';track()},'btn-outline-green');
       }else if (waitingUpi&&!o.expired) {
-        const params = `pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${payAmt}&cu=INR&tn=${encodeURIComponent('Printman Order ' + o.no)}`;
-        const upiHref = o.upiUrl || `upi://pay?${params}`;
+        const params = `pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&tr=${encodeURIComponent('PM' + o.no)}&am=${payAmt}&cu=INR&tn=${encodeURIComponent('Printman Order ' + o.no)}`;
+        const upiHref = `upi://pay?${params}`;
+        const ua = navigator.userAgent || '';
+        const isAndroid = /android/i.test(ua);
+        const isIOS = /iPhone|iPad|iPod/i.test(ua);
+        const isMobile = isAndroid || isIOS;
 
         // Remove underlying card when showing Razorpay-style payment gateway modal
         s.remove();
@@ -674,23 +678,43 @@ async function track() {
           const im = el('img', null, qw);
           im.src = o.upiQr;
           im.alt = 'Dynamic UPI QR';
-          el('small', 'Scan with GPay, PhonePe, Paytm or any UPI app', qw);
+          el('small', isMobile ? 'Scan or tap your UPI app below' : 'Scan this QR with GPay, PhonePe or Paytm on your phone', qw);
         }
 
-        // 1-tap UPI app intent buttons
+        // OS-aware 1-tap UPI app intent buttons (Android intent:// + iOS custom schemes)
         const apps = el('div', null, body, 'pg-apps');
-        [
+        const appLinks = isAndroid ? [
+          ['GPay', `intent://pay?${params}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`],
+          ['PhonePe', `intent://pay?${params}#Intent;scheme=upi;package=com.phonepe.app;end`],
+          ['Paytm', `intent://pay?${params}#Intent;scheme=upi;package=net.one97.paytm;end`]
+        ] : [
           ['GPay', `tez://upi/pay?${params}`],
           ['PhonePe', `phonepe://pay?${params}`],
           ['Paytm', `paytmmp://pay?${params}`]
-        ].forEach(([lbl, href]) => {
+        ];
+        appLinks.forEach(([lbl, href]) => {
           const ab = el('a', lbl, apps, 'pg-app-btn');
           ab.href = href;
+          if (!isMobile) {
+            ab.onclick = e => {
+              e.preventDefault();
+              hint.textContent = 'Open this link on your phone or scan the QR code above with ' + lbl + '.';
+            };
+          }
         });
 
         const anyApp = el('a', `Pay ₹${payAmt} with Any UPI App →`, body, 'btn pri');
         anyApp.style.width = '100%';
         anyApp.href = upiHref;
+        if (!isMobile) {
+          anyApp.onclick = e => {
+            e.preventDefault();
+            hint.textContent = 'UPI apps only open on phones — scan the QR code above to pay.';
+          };
+        }
+
+        const hint = el('small', isMobile ? 'If an app does not open, tap "Any UPI App" or scan the QR above.' : 'UPI apps only open on phones — scan the QR code above to pay.', body);
+        hint.style.cssText = 'display:block;text-align:center;color:var(--muted);margin-top:8px;font-size:0.74rem';
 
         const copyRow = el('div', null, body, 'row');
         el('small', `UPI ID: ${S.upi}`, copyRow);
