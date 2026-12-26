@@ -605,6 +605,24 @@ function renderQRTab(v) {
   const acts = el('div', null, info, 'form-grid');
   acts.style.marginTop = '14px';
   btn('Print Shop QR Standee', acts, () => window.print(), 'pri');
+  const waBtn = btn('Share QR on WhatsApp', acts, async () => {
+    const addr = [s.address, s.city, s.pincode].filter(Boolean).join(', ');
+    const text = `Send your PDF or photos directly to *${s.name || 'Print Store'}*!\n${addr ? 'Pickup: ' + addr + '\n' : ''}Upload here: ${D.shopUrl}`;
+    try {
+      const blob = await (await fetch(D.qr)).blob();
+      const file = new File([blob], `${s.slug || 'printman'}-qr.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: s.name || 'Printman QR', text, files: [file] });
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  }, 'btn-outline-green');
+  waBtn.style.background = '#25D366';
+  waBtn.style.color = '#fff';
+  waBtn.style.borderColor = '#25D366';
   btn('Download QR PNG', acts, () => {
     const a = document.createElement('a');
     a.href = D.qr;
