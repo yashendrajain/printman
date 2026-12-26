@@ -530,7 +530,7 @@ function renderOrdersTab(v) {
           }, o.status === st ? 'on' : '');
         });
       }
-      btn(o.paid ? 'Undo paid' : 'Mark received', btns, () => act(() => api('/saas/order/' + o.no, { paid: !o.paid }), o.paid ? 'Payment reverted.' : 'Payment marked received!'), o.paid ? '' : 'pri');
+      btn(o.paid ? 'Undo paid' : (o.utr ? 'Verify & Mark Paid' : 'Mark received'), btns, () => act(() => api('/saas/order/' + o.no, { paid: !o.paid }), o.paid ? 'Payment reverted.' : 'Payment marked received!'), o.paid ? '' : 'pri');
     });
   };
   s.oninput = () => { q = s.value; drawList(); };
@@ -671,6 +671,17 @@ function renderSettingsTab(v) {
   });
 
   const so = el('section', null, v);
+  el('h2', 'Auto-verify UPI webhook (optional)', so);
+  el('small', 'Connect UPILerify, an IMAP bank-alert listener, or any UPI notification forwarder to automatically confirm payments and trigger the customer "Payment done successfully" screen:', so);
+  const whUrl = location.origin + '/api/webhooks/upi';
+  const whBox = el('div', null, so, 'saas-demo-box');
+  whBox.style.marginTop = '10px';
+  whBox.style.wordBreak = 'break-all';
+  el('code', whUrl, whBox);
+  const whCopy = btn('Copy Webhook URL', so, async () => {
+    try { await navigator.clipboard.writeText(whUrl); whCopy.textContent = 'Copied! ✓'; setTimeout(() => { whCopy.textContent = 'Copy Webhook URL'; }, 2000); } catch {}
+  }, 'btn-outline-green');
+  whCopy.style.marginRight = '8px';
   btn('Sign out', so, () => signOut(true), 'btn-outline-green');
 }
 

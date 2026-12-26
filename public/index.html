@@ -668,8 +668,12 @@ async function track() {
 
         const copyRow = el('div', null, s, 'row');
         el('small', `UPI ID: ${S.upi}`, copyRow);
-        btn('Copy UPI ID', copyRow, async () => {
-          try { await navigator.clipboard.writeText(S.upi); } catch {}
+        const copyB = btn('Copy UPI ID', copyRow, async () => {
+          try {
+            await navigator.clipboard.writeText(S.upi);
+            copyB.textContent = 'Copied! ✓';
+            setTimeout(() => { copyB.textContent = 'Copy UPI ID'; }, 2000);
+          } catch {}
         }, 'btn-outline-green');
 
         el('div', o.utr ? 'Reference received! Verifying your payment…' : 'After paying, your order status opens automatically once verified — or enter your 12-digit UTR below.', s, 'co-note').style.marginTop = '12px';

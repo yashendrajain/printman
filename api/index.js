@@ -25,7 +25,10 @@ const DEMO_EMAIL = 'demo@printman.in';
 const DEMO_PASS = 'Printman@123';
 
 const app = express();
-app.use(express.json({ limit: '80kb' }));
+app.use(express.json({
+  limit: '80kb',
+  verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); }
+}));
 
 const bad = (m, code = 400) => Object.assign(Error(m), { code });
 const h = f => (q, r, next) => f(q, r, next).catch(e => {
@@ -37,6 +40,7 @@ const h = f => (q, r, next) => f(q, r, next).catch(e => {
 const ok = ({ data, error }) => { if (error) throw error; return data; };
 const uuid = /^[0-9a-f-]{36}$/i;
 const slugRe = /^[a-z0-9][a-z0-9-]{1,40}$/;
+const upiRe = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
 
 // Guard against missing server environment variables
 app.use('/api', (q, r, next) => {
@@ -396,8 +400,9 @@ app.get('/api/track/:k', h(async (q, r) => {
 app.post('/api/webhooks/upi', h(async (q, r) => {
   const secret = UPI_WEBHOOK_SECRET || SUPER_PASS;
   if (!secret || secret.length < 10) throw bad('Webhook secret not configured on server.', 503);
-  const sig = String(q.get('x-webhook-signature') || '');
-  const expected = crypto.createHmac('sha256', secret).update(JSON.stringify(q.body || {})).digest('hex');
+  const sig = String(q.get('x-webhook-signature') || '').trim();
+  const raw = q.rawBody || JSON.stringify(q.body || {});
+  const expected = crypto.createHmac('sha256', secret).update(raw).digest('hex');
   if (!sig || !same(sig, expected)) throw bad('Invalid webhook signature.', 401);
 
   const utr = String(q.body?.utr || '').trim();
@@ -511,6 +516,7 @@ app.post('/api/saas/onboarding', auth, h(async (q, r) => {
   const pincode = String(b.pincode || '').trim().slice(0, 10);
   const phone = String(b.phone || '').trim();
   const upi = String(b.upi || '').trim().slice(0, 60);
+  if (upi && !upiRe.test(upi)) throw bad('Enter a valid UPI ID (e.g. yourname@okaxis or 9876543210@ybl).');
   let slug = String(b.slug || '').trim().toLowerCase() || slugify(name);
 
   if (name.length < 2) throw bad('Enter your store name.');
@@ -612,7 +618,11 @@ app.post('/api/saas/settings', auth, h(async (q, r) => {
   if (b.city !== undefined) patch.city = String(b.city).trim().slice(0, 60);
   if (b.pincode !== undefined) patch.pincode = String(b.pincode).trim().slice(0, 10);
   if (b.phone !== undefined) patch.phone = String(b.phone).trim().slice(0, 15);
-  if (b.upi !== undefined) patch.upi = String(b.upi).trim().slice(0, 60);
+  if (b.upi !== undefined) {
+    const cleanUpi = String(b.upi).trim().slice(0, 60);
+    if (cleanUpi && !upiRe.test(cleanUpi)) throw bad('Enter a valid UPI ID (e.g. yourname@okaxis or 9876543210@ybl).');
+    patch.upi = cleanUpi;
+  }
 
   for (const [bodyKey, colKey] of [
     ['bwS', 'bw_s'], ['bwD', 'bw_d'], ['coS', 'co_s'], ['coD', 'co_d'],
