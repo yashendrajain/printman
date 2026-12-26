@@ -584,8 +584,8 @@ app.post('/api/super/shops', h(async (q, r) => {
   const password = String(q.body?.password || '');
   const shopName = String(q.body?.name || 'New Print Shop').trim().slice(0, 80);
   const slug = String(q.body?.slug || slugify(shopName)).trim().toLowerCase();
-  if (!email.includes('@') || password.length < 8) {
-    throw bad('Provide a valid email and password (8+ chars).');
+  if (email.length < 4 || password.length < 8) {
+    throw bad('Provide a valid login ID (4+ chars) and password (8+ chars).');
   }
   if(!slugRe.test(slug)||password.length>256)throw bad('Check shop code and password.');
   const shop=ok(await sb.rpc('pm_shop',{code:slug,title:shopName,login:email,pwh:hashPassword(password)}).single());

@@ -224,13 +224,13 @@ function renderLogin(root) {
   const form = el('form', null, card);
   form.autocomplete = 'on';
 
-  const l1 = el('label', 'Login ID (Email)', form);
+  const l1 = el('label', 'Login ID', form);
   l1.htmlFor = 'loginEmail';
   const email = el('input', null, form);
   email.id = 'loginEmail';
   email.name = 'email';
-  email.type = 'email';
-  email.placeholder = 'owner@example.com';
+  email.type = 'text';
+  email.placeholder = 'Enter your login ID or email';
   email.autocomplete = 'username';
   email.value = loginEmailVal;
   email.required = true;
