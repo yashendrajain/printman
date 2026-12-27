@@ -122,6 +122,19 @@ const ICO = {
     <circle cx="72" cy="32" r="7" fill="#fff"/>
     <path d="M34 68l16-18 12 12 10-9 14 15v8H34v-8z" fill="#6b7280"/>
     <rect x="44" y="82" width="32" height="4" rx="2" fill="#cbd5e1"/>
+  </svg>`,
+  pvcArt: `<svg viewBox="0 0 120 104" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="10" y="20" width="96" height="62" rx="10" transform="rotate(-6 58 51)" fill="#eef7ec" stroke="#b9d9b4" stroke-width="1.5"/>
+    <rect x="12" y="22" width="96" height="62" rx="10" fill="#ffffff" stroke="#d5d9e0" stroke-width="1.8"/>
+    <rect x="12" y="22" width="96" height="14" rx="10" fill="#268018"/>
+    <rect x="12" y="30" width="96" height="6" fill="#268018"/>
+    <rect x="22" y="44" width="22" height="28" rx="4" fill="#dbeafe" stroke="#93c5fd"/>
+    <circle cx="33" cy="54" r="5" fill="#3b82f6"/>
+    <path d="M25 69c0-5 3.5-8 8-8s8 3 8 8" fill="#2563eb"/>
+    <rect x="52" y="46" width="44" height="5" rx="2.5" fill="#cbd5e1"/>
+    <rect x="52" y="56" width="34" height="4.5" rx="2.2" fill="#e2e8f0"/>
+    <rect x="52" y="65" width="40" height="4.5" rx="2.2" fill="#e2e8f0"/>
+    <rect x="82" y="73" width="16" height="4" rx="2" fill="#f5c518"/>
   </svg>`
 };
 
@@ -143,9 +156,11 @@ function selectedPages(i) {
   if (i.pageFrom && i.pageTo && i.pageTo >= i.pageFrom) return i.pageTo - i.pageFrom + 1;
   return i.pages;
 }
+const SIZE_MULT = { A4: 1, A3: 2, A2: 4, A1: 8 };
 function cost(i) {
   const one = i.color ? S.coS : S.bwS, two = i.color ? S.coD : S.bwD, p = selectedPages(i);
-  return Math.round(((i.duplex ? Math.floor(p / 2) * two + (p % 2) * one : p * one) + (S[i.bind] || 0)) * i.copies * 100) / 100;
+  const mult = SIZE_MULT[i.size] || 1;
+  return Math.round((((i.duplex ? Math.floor(p / 2) * two + (p % 2) * one : p * one) * mult) + (S[i.bind] || 0)) * i.copies * 100) / 100;
 }
 const total = () => Math.round(items.reduce((a, i) => a + cost(i), 0) * 100) / 100;
 const totalPages = () => items.reduce((n, i) => n + selectedPages(i) * i.copies, 0);
@@ -193,7 +208,7 @@ async function handleFiles(fileList) {
       const r = await fetch(u.url, { method: 'PUT', headers: { 'Content-Type': blob.type }, body: blob, signal: AbortSignal.any([ctrl.signal,AbortSignal.timeout(90000)]) });
       if (!r.ok) throw Error('Upload failed.');
       const v = await api('/verify', { id: u.id, name: f.name, shop: SHOP_SLUG || S.slug }, ctrl.signal);
-      items=[...items,{ ...v, totalPages: v.pages, pageFrom: 1, pageTo: v.pages, name: f.name, c, thumb, copies: 1, color: false, duplex: false, land: c.width > c.height, bind: 'none' }];
+      items=[...items,{ ...v, totalPages: v.pages, pageFrom: 1, pageTo: v.pages, size: 'A4', name: f.name, c, thumb, copies: 1, color: false, duplex: false, land: c.width > c.height, bind: 'none' }];
     } catch (x) {
       if (!ctrl.signal.aborted) msg = f.name + ': ' + (x.message || 'Could not read this file.');
     }
@@ -238,7 +253,7 @@ function renderHome(root) {
   pickup(pad);
   if(items.length)btn('Resume order ('+items.length+')',pad,()=>{view='edit';draw()},'pri');
   if(!ready)btn('Retry loading shop',pad,()=>location.reload(),'pri');
-  const svcs = S.services || { docs: true, passport: false, photos: true };
+  const svcs = S.services || { docs: true, passport: true, photos: true, pvc: true };
 
   // Documents Card
   const docOn = svcs.docs !== false;
@@ -248,14 +263,14 @@ function renderHome(root) {
   el('h2', 'Documents', db);
   const ul = el('ul', null, db, 'svc-list');
   el('li', `Price starting at ₹${S.bwS}/page`, ul);
-  el('li', 'Paper quality: 70 GSM', ul);
+  el('li', 'Paper quality: 70 GSM (A4–A1)', ul);
   el('li', 'Single & double side prints', ul);
   if (docOn) btn('Upload Files', db, () => $('pick').click(), 'pri');
   else btn('Unavailable', db, () => toast('Documents printing is currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.docsArt, doc, 'svc-art');
 
-  // Passport Photos Card (controlled by shop owner in Settings)
-  const ppOn = !!svcs.passport;
+  // Passport Photos Card (available by default, toggleable in Settings)
+  const ppOn = svcs.passport !== false;
   const pp = el('div', null, pad, 'svc-card ' + (ppOn ? 'active' : 'muted') + ' enter');
   pp.style.animationDelay = '60ms';
   if (!ppOn) el('span', 'Unavailable', pp, 'svc-badge');
@@ -269,7 +284,7 @@ function renderHome(root) {
   else btn('Unavailable', ppb, () => toast('Passport photos are currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.passportArt, pp, 'svc-art');
 
-  // Photos Card (controlled by shop owner in Settings)
+  // Photos Card (available by default, toggleable in Settings)
   const phOn = svcs.photos !== false;
   const ph = el('div', null, pad, 'svc-card ' + (phOn ? 'active' : 'muted') + ' enter');
   ph.style.animationDelay = '110ms';
@@ -283,6 +298,21 @@ function renderHome(root) {
   if (phOn) btn('Upload Photos', phb, () => $('pickPhoto').click(), 'btn-outline-green');
   else btn('Unavailable', phb, () => toast('Photo printing is currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.photosArt, ph, 'svc-art');
+
+  // PVC Cards Section (available by default, toggleable in Settings)
+  const pvcOn = svcs.pvc !== false;
+  const pvc = el('div', null, pad, 'svc-card ' + (pvcOn ? 'active' : 'muted') + ' enter');
+  pvc.style.animationDelay = '150ms';
+  if (!pvcOn) el('span', 'Unavailable', pvc, 'svc-badge');
+  const pvcb = el('div', null, pvc, 'svc-body');
+  el('h2', 'PVC cards', pvcb);
+  const pvcul = el('ul', null, pvcb, 'svc-list');
+  el('li', 'Durable plastic ID card print', pvcul);
+  el('li', 'Aadhaar, PAN, Voter & Student ID', pvcul);
+  el('li', 'Front or both-side glossy finish', pvcul);
+  if (pvcOn) btn('Upload Card', pvcb, () => $('pick').click(), 'pri');
+  else btn('Unavailable', pvcb, () => toast('PVC card printing is currently disabled by this shop.'), 'btn-outline-green');
+  svgEl(ICO.pvcArt, pvc, 'svc-art');
 
   // Bento Trust Row
   const trust = el('div', null, pad, 'bento-trust enter');
@@ -455,6 +485,22 @@ function renderEdit(root, bar) {
       b.onclick = () => { i.duplex = val; draw(); };
     });
 
+    el('div', 'Choose paper size', oc, 'opt-label spaced');
+    const stSize = el('div', null, oc, 'tiles');
+    [
+      ['A4', 'A4 (Standard)', '8.3 × 11.7 in · 1×'],
+      ['A3', 'A3 (Large)', '11.7 × 16.5 in · 2×'],
+      ['A2', 'A2 (Poster)', '16.5 × 23.4 in · 4×'],
+      ['A1', 'A1 (Banner)', '23.4 × 33.1 in · 8×']
+    ].forEach(([val, label, sub]) => {
+      const b = el('button', null, stSize, 'tile compact' + ((i.size || 'A4') === val ? ' on' : ''));
+      b.type = 'button';
+      const tx = el('span', null, b, 'tile-text');
+      el('b', label, tx);
+      el('small', sub, tx);
+      b.onclick = () => { i.size = val; draw(); };
+    });
+
     el('div', 'Binding (per copy)', oc, 'opt-label spaced');
     const bt = el('div', null, oc, 'tiles three');
     [
@@ -516,7 +562,8 @@ function renderCheckout(root, bar) {
     const bindTxt = i.bind !== 'none' ? `, ${i.bind}` : '';
     const selP = selectedPages(i), maxP = i.totalPages || i.pages;
     const rangeTxt = maxP > 1 && selP !== maxP ? ` (pg ${i.pageFrom}–${i.pageTo} of ${maxP})` : '';
-    el('div', `${selP} pg${rangeTxt} × ${i.copies}, ${i.color ? 'Coloured' : 'B & W'}, ${i.land ? 'Landscape' : 'Portrait'}, ${i.duplex ? 'Both sides' : 'One side'}${bindTxt}`, info, 'co-meta');
+    const sizeTxt = i.size && i.size !== 'A4' ? `, ${i.size}` : '';
+    el('div', `${selP} pg${rangeTxt} × ${i.copies}${sizeTxt}, ${i.color ? 'Coloured' : 'B & W'}, ${i.land ? 'Landscape' : 'Portrait'}, ${i.duplex ? 'Both sides' : 'One side'}${bindTxt}`, info, 'co-meta');
     btn('Remove', info, () => {
       removeItems(i);
     }, 'link-remove');

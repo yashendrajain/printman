@@ -65,7 +65,7 @@ create table if not exists orders (
 
 -- If upgrading an existing orders table from v1, ensure SaaS & UPI verification columns exist:
 alter table orders add column if not exists shop_id uuid references shops(id) on delete cascade;
-alter table shops add column if not exists services jsonb not null default '{"docs":true,"passport":false,"photos":true}';
+alter table shops add column if not exists services jsonb not null default '{"docs":true,"passport":true,"photos":true,"pvc":true}';
 alter table orders add column if not exists payment_method text not null default 'counter';
 alter table orders add column if not exists pay_amount numeric;
 

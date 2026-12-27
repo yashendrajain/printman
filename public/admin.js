@@ -624,7 +624,8 @@ function renderOrdersTab(v) {
         const ir = el('div', null, c, 'ord-item');
         if(o.manual){el('div',i.name+' · '+i.copies+' × '+rs(i.rate)+' = '+rs(i.amount),ir,'ord-item-info');return}
         const rangeTxt = i.totalPages && (i.pageFrom > 1 || i.pageTo < i.totalPages) ? ` (pages ${i.pageFrom}–${i.pageTo} of ${i.totalPages})` : '';
-        el('div', `${i.name} — ${i.pages} pg${rangeTxt} × ${i.copies} • ${i.color ? 'COLOUR' : 'B & W'} • ${i.duplex ? 'BOTH SIDES' : 'ONE SIDE'} • ${i.land ? 'Landscape' : 'Portrait'}${i.bind && i.bind !== 'none' ? ' • ' + i.bind : ''}`, ir, 'ord-item-info');
+        const sizeTxt = i.size ? ` • ${i.size}` : '';
+        el('div', `${i.name} — ${i.pages} pg${rangeTxt} × ${i.copies}${sizeTxt} • ${i.color ? 'COLOUR' : 'B & W'} • ${i.duplex ? 'BOTH SIDES' : 'ONE SIDE'} • ${i.land ? 'Landscape' : 'Portrait'}${i.bind && i.bind !== 'none' ? ' • ' + i.bind : ''}`, ir, 'ord-item-info');
         if(Date.now()>=(i.uploadedAt||Date.parse(o.at))+900000)el('small','File expired',ir);
         else if (!done&&!(['razorpay','cashfree'].includes(o.payment_method)&&!o.paid)) {
           const actions = el('div', null, ir);
@@ -835,12 +836,13 @@ function renderSettingsTab(v) {
   const svcCard = el('section', null, v);
   el('h2', 'Shop services (on / off)', svcCard);
   el('small', 'Turn services on or off manually. Your choice stays saved until you change it.', svcCard);
-  const svcs = s.services || { docs: true, passport: false, photos: true };
-  const svcState = { docs: svcs.docs !== false, passport: !!svcs.passport, photos: svcs.photos !== false };
+  const svcs = s.services || { docs: true, passport: true, photos: true, pvc: true };
+  const svcState = { docs: svcs.docs !== false, passport: svcs.passport !== false, photos: svcs.photos !== false, pvc: svcs.pvc !== false };
   [
     ['docs', 'Documents printing'],
     ['passport', 'Passport photos'],
-    ['photos', 'Photos printing']
+    ['photos', 'Photos printing'],
+    ['pvc', 'PVC cards']
   ].forEach(([key, label]) => {
     const row = el('div', null, svcCard, 'ord-item');
     row.style.flexWrap = 'nowrap';

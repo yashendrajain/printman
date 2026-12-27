@@ -117,8 +117,9 @@ function publicShop(s) {
     onboarded: !!s.onboarded,
     services: {
       docs: s.services?.docs !== false,
-      passport: !!s.services?.passport,
-      photos: s.services?.photos !== false
+      passport: s.services?.passport !== false,
+      photos: s.services?.photos !== false,
+      pvc: s.services?.pvc !== false
     }
   };
 }
@@ -146,10 +147,12 @@ async function cleanupExpiredFiles(){
   return rows.length;
 }
 
+const SIZE_MULT = { A4: 1, A3: 2, A2: 4, A1: 8 };
 function price(p, i, s) {
   const one = i.color ? Number(s.co_s) : Number(s.bw_s);
   const two = i.color ? Number(s.co_d) : Number(s.bw_d);
-  const print = i.duplex ? Math.floor(p / 2) * two + (p % 2) * one : p * one;
+  const mult = SIZE_MULT[i.size] || 1;
+  const print = (i.duplex ? Math.floor(p / 2) * two + (p % 2) * one : p * one) * mult;
   const bind = i.bind === 'staple' ? Number(s.staple) : i.bind === 'spiral' ? Number(s.spiral) : 0;
   return Math.round((print + bind) * i.copies * 100) / 100;
 }
@@ -252,6 +255,7 @@ app.post('/api/orders', h(async (q, r) => {
       color: !!i.color,
       duplex: !!i.duplex,
       land: !!i.land,
+      size: ['A4', 'A3', 'A2', 'A1'].includes(i.size) ? i.size : 'A4',
       bind: ['staple', 'spiral'].includes(i.bind) ? i.bind : 'none',
       copies: i.copies
     };
@@ -548,8 +552,9 @@ app.post('/api/saas/settings', auth, h(async (q, r) => {
   if (b.services && typeof b.services === 'object') {
     patch.services = {
       docs: b.services.docs !== false,
-      passport: !!b.services.passport,
-      photos: b.services.photos !== false
+      passport: b.services.passport !== false,
+      photos: b.services.photos !== false,
+      pvc: b.services.pvc !== false
     };
   }
   let upd = await sb.from('shops').update(patch).eq('id', q.auth.sid).select('*').single();
