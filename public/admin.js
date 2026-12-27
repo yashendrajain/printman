@@ -562,27 +562,32 @@ function renderOrdersTab(v) {
     toast(`Downloaded ${label} PDF report (${filtered.length} orders)`);
   };
 
-  // Date filter pill buttons
-  const filterRow = el('div', null, top, 'row');
-  filterRow.style.cssText = 'gap:6px;margin-top:10px;justify-content:flex-start';
-  rangeDefs.forEach(([key, label]) => {
-    const fb = btn(label, filterRow, () => {
-      orderRange = key;
-      render();
-    }, orderRange === key ? 'pri' : 'btn-outline-green');
-    fb.style.cssText = 'padding:6px 12px;font-size:0.78rem;border-radius:999px';
-  });
-
-  // PDF Report download buttons
-  const repRow = el('div', null, top, 'row');
-  repRow.style.cssText = 'gap:8px;margin-top:10px;justify-content:flex-start';
+  // Compact Filter dropdown & Report PDF button row
+  const ctrlRow = el('div', null, top, 'row');
+  ctrlRow.style.cssText = 'gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:nowrap';
   const selLabel = (rangeDefs.find(x => x[0] === orderRange) || rangeDefs[0])[1];
-  const dlSel = btn(`Download ${selLabel} PDF`, repRow, () => downloadOrdersPdf(orderRange, selLabel), 'pri');
-  dlSel.style.cssText = 'padding:8px 14px;font-size:0.8rem';
-  if (orderRange !== '30d') {
-    const dlMo = btn('Last 1 Month PDF', repRow, () => downloadOrdersPdf('30d', 'Last 1 Month'), 'btn-outline-green');
-    dlMo.style.cssText = 'padding:8px 14px;font-size:0.8rem';
-  }
+
+  const filterSel = el('select', null, ctrlRow);
+  filterSel.setAttribute('aria-label', 'Filter orders by date');
+  filterSel.style.cssText = 'flex:1;min-width:0;font:inherit;font-size:0.86rem;font-weight:700;padding:9px 12px;border-radius:12px;border:1.5px solid var(--green-border);background:var(--green-soft);color:var(--green);cursor:pointer';
+  rangeDefs.forEach(([key, label]) => filterSel.add(new Option('Filter: ' + label, key)));
+  filterSel.value = orderRange;
+  filterSel.onchange = () => { orderRange = filterSel.value; render(); };
+
+  const repBtn = btn('Generate Report', ctrlRow, () => {
+    const dlg = el('dialog', null, document.body, 'pm-menu');
+    dlg.setAttribute('aria-label', 'Generate PDF Report');
+    el('strong', 'Download Orders PDF Report', dlg).style.cssText = 'display:block;padding:8px 12px;font-size:0.95rem';
+    btn(`${selLabel} Report (PDF)`, dlg, () => { dlg.close(); downloadOrdersPdf(orderRange, selLabel); }, 'pri').style.cssText = 'width:100%;margin-top:6px';
+    if (orderRange !== '30d') {
+      btn('Last 1 Month Report (PDF)', dlg, () => { dlg.close(); downloadOrdersPdf('30d', 'Last 1 Month'); }, 'btn-outline-green').style.cssText = 'width:100%;margin-top:6px';
+    }
+    btn('Cancel', dlg, () => dlg.close(), 'pill-ghost').style.cssText = 'width:100%;margin-top:8px';
+    dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
+    dlg.onclose = () => dlg.remove();
+    dlg.showModal();
+  }, 'pri');
+  repBtn.style.cssText = 'padding:9px 14px;font-size:0.84rem;white-space:nowrap;flex-shrink:0';
 
   const note = el('small', 'Documents auto-delete after 15 minutes (or when Delivered/Cancelled). Customer name & phone remain saved for repeat-customer analytics.', top);
   note.style.display = 'block'; note.style.marginTop = '8px';
