@@ -805,12 +805,18 @@ function renderSettingsTab(v) {
   addInp('city', 'City', s.city);
   addInp('pincode', 'Pincode', s.pincode);
   addInp('upi', 'UPI ID', s.upi);
-  addInp('bwS', 'B&W one side (₹/page)', s.bwS, 'number');
-  addInp('bwD', 'B&W both sides (₹/sheet)', s.bwD, 'number');
-  addInp('coS', 'Colour one side (₹/page)', s.coS, 'number');
-  addInp('coD', 'Colour both sides (₹/sheet)', s.coD, 'number');
+  const svcsCur = s.services || {};
+  addInp('bwS', 'A4 B&W one side (₹/page)', s.bwS, 'number');
+  addInp('bwD', 'A4 B&W both sides (₹/sheet)', s.bwD, 'number');
+  addInp('coS', 'A4 Colour one side (₹/page)', s.coS, 'number');
+  addInp('coD', 'A4 Colour both sides (₹/sheet)', s.coD, 'number');
+  addInp('a3Mult', 'A3 multiplier (vs A4 price, e.g. 2)', svcsCur.a3Mult || 2, 'number');
+  addInp('a2Mult', 'A2 multiplier (vs A4 price, e.g. 4)', svcsCur.a2Mult || 4, 'number');
+  addInp('a1Mult', 'A1 multiplier (vs A4 price, e.g. 8)', svcsCur.a1Mult || 8, 'number');
   addInp('staple', 'Staple per copy (₹)', s.staple, 'number');
-  addInp('spiral', 'Spiral per copy (₹)', s.spiral, 'number');
+  addInp('spiral', 'Spiral binding per copy (₹)', s.spiral, 'number');
+  addInp('passportPrice', 'Passport photo price (₹/set)', svcsCur.passportPrice ?? 50, 'number');
+  addInp('pvcPrice', 'PVC card price (₹/card)', svcsCur.pvcPrice ?? 60, 'number');
   addInp('budget', 'Monthly budget (₹)', s.budget, 'number');
 
   const save = btn('Save Shop Settings', prof, () => act(() => api('/saas/settings', {
@@ -828,8 +834,16 @@ function renderSettingsTab(v) {
     coD: Number(inp.coD.value),
     staple: Number(inp.staple.value),
     spiral: Number(inp.spiral.value),
-    budget: Number(inp.budget.value)
-  }), 'Shop settings saved!'), 'pri');
+    budget: Number(inp.budget.value),
+    services: {
+      ...svcsCur,
+      a3Mult: Number(inp.a3Mult.value) || 2,
+      a2Mult: Number(inp.a2Mult.value) || 4,
+      a1Mult: Number(inp.a1Mult.value) || 8,
+      passportPrice: Number(inp.passportPrice.value),
+      pvcPrice: Number(inp.pvcPrice.value)
+    }
+  }), 'Shop settings & prices saved!'), 'pri');
   save.style.marginTop = '14px';
 
   // Persistent Enable / Disable Services card

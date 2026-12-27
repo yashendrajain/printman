@@ -119,7 +119,12 @@ function publicShop(s) {
       docs: s.services?.docs !== false,
       passport: s.services?.passport !== false,
       photos: s.services?.photos !== false,
-      pvc: s.services?.pvc !== false
+      pvc: s.services?.pvc !== false,
+      a3Mult: Number(s.services?.a3Mult) > 0 ? Number(s.services.a3Mult) : 2,
+      a2Mult: Number(s.services?.a2Mult) > 0 ? Number(s.services.a2Mult) : 4,
+      a1Mult: Number(s.services?.a1Mult) > 0 ? Number(s.services.a1Mult) : 8,
+      passportPrice: Number(s.services?.passportPrice) >= 0 ? Number(s.services.passportPrice) : 50,
+      pvcPrice: Number(s.services?.pvcPrice) >= 0 ? Number(s.services.pvcPrice) : 60
     }
   };
 }
@@ -147,11 +152,16 @@ async function cleanupExpiredFiles(){
   return rows.length;
 }
 
-const SIZE_MULT = { A4: 1, A3: 2, A2: 4, A1: 8 };
 function price(p, i, s) {
   const one = i.color ? Number(s.co_s) : Number(s.bw_s);
   const two = i.color ? Number(s.co_d) : Number(s.bw_d);
-  const mult = SIZE_MULT[i.size] || 1;
+  const mults = {
+    A4: 1,
+    A3: Number(s.services?.a3Mult) > 0 ? Number(s.services.a3Mult) : 2,
+    A2: Number(s.services?.a2Mult) > 0 ? Number(s.services.a2Mult) : 4,
+    A1: Number(s.services?.a1Mult) > 0 ? Number(s.services.a1Mult) : 8
+  };
+  const mult = mults[i.size] || 1;
   const print = (i.duplex ? Math.floor(p / 2) * two + (p % 2) * one : p * one) * mult;
   const bind = i.bind === 'staple' ? Number(s.staple) : i.bind === 'spiral' ? Number(s.spiral) : 0;
   return Math.round((print + bind) * i.copies * 100) / 100;
@@ -550,11 +560,19 @@ app.post('/api/saas/settings', auth, h(async (q, r) => {
     }
   }
   if (b.services && typeof b.services === 'object') {
+    const cur = q.auth.shop?.services || {};
+    const numPos = (v, fb) => Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) < 1000 ? Number(v) : fb;
+    const numNonNeg = (v, fb) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) < 1e6 ? Number(v) : fb;
     patch.services = {
-      docs: b.services.docs !== false,
-      passport: b.services.passport !== false,
-      photos: b.services.photos !== false,
-      pvc: b.services.pvc !== false
+      docs: b.services.docs !== undefined ? b.services.docs !== false : cur.docs !== false,
+      passport: b.services.passport !== undefined ? b.services.passport !== false : cur.passport !== false,
+      photos: b.services.photos !== undefined ? b.services.photos !== false : cur.photos !== false,
+      pvc: b.services.pvc !== undefined ? b.services.pvc !== false : cur.pvc !== false,
+      a3Mult: b.services.a3Mult !== undefined ? numPos(b.services.a3Mult, 2) : numPos(cur.a3Mult, 2),
+      a2Mult: b.services.a2Mult !== undefined ? numPos(b.services.a2Mult, 4) : numPos(cur.a2Mult, 4),
+      a1Mult: b.services.a1Mult !== undefined ? numPos(b.services.a1Mult, 8) : numPos(cur.a1Mult, 8),
+      passportPrice: b.services.passportPrice !== undefined ? numNonNeg(b.services.passportPrice, 50) : numNonNeg(cur.passportPrice, 50),
+      pvcPrice: b.services.pvcPrice !== undefined ? numNonNeg(b.services.pvcPrice, 60) : numNonNeg(cur.pvcPrice, 60)
     };
   }
   let upd = await sb.from('shops').update(patch).eq('id', q.auth.sid).select('*').single();

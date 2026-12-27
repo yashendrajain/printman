@@ -156,10 +156,16 @@ function selectedPages(i) {
   if (i.pageFrom && i.pageTo && i.pageTo >= i.pageFrom) return i.pageTo - i.pageFrom + 1;
   return i.pages;
 }
-const SIZE_MULT = { A4: 1, A3: 2, A2: 4, A1: 8 };
+function sizeMult(sz) {
+  const sv = S.services || {};
+  if (sz === 'A3') return Number(sv.a3Mult) > 0 ? Number(sv.a3Mult) : 2;
+  if (sz === 'A2') return Number(sv.a2Mult) > 0 ? Number(sv.a2Mult) : 4;
+  if (sz === 'A1') return Number(sv.a1Mult) > 0 ? Number(sv.a1Mult) : 8;
+  return 1;
+}
 function cost(i) {
   const one = i.color ? S.coS : S.bwS, two = i.color ? S.coD : S.bwD, p = selectedPages(i);
-  const mult = SIZE_MULT[i.size] || 1;
+  const mult = sizeMult(i.size);
   return Math.round((((i.duplex ? Math.floor(p / 2) * two + (p % 2) * one : p * one) * mult) + (S[i.bind] || 0)) * i.copies * 100) / 100;
 }
 const total = () => Math.round(items.reduce((a, i) => a + cost(i), 0) * 100) / 100;
@@ -278,7 +284,7 @@ function renderHome(root) {
   el('h2', 'Passport photos', ppb);
   const pul = el('ul', null, ppb, 'svc-list');
   el('li', 'Printed on glossy photo paper', pul);
-  el('li', 'Photo sets available: 8, 16, 32', pul);
+  el('li', `Price starting at ₹${svcs.passportPrice ?? 50}/set`, pul);
   el('li', 'Paper quality 210 GSM', pul);
   if (ppOn) btn('Upload Photo', ppb, () => $('pickPhoto').click(), 'pri');
   else btn('Unavailable', ppb, () => toast('Passport photos are currently disabled by this shop.'), 'btn-outline-green');
@@ -308,7 +314,7 @@ function renderHome(root) {
   el('h2', 'PVC cards', pvcb);
   const pvcul = el('ul', null, pvcb, 'svc-list');
   el('li', 'Durable plastic ID card print', pvcul);
-  el('li', 'Aadhaar, PAN, Voter & Student ID', pvcul);
+  el('li', `Price starting at ₹${svcs.pvcPrice ?? 60}/card`, pvcul);
   el('li', 'Front or both-side glossy finish', pvcul);
   if (pvcOn) btn('Upload Card', pvcb, () => $('pick').click(), 'pri');
   else btn('Unavailable', pvcb, () => toast('PVC card printing is currently disabled by this shop.'), 'btn-outline-green');
@@ -488,10 +494,10 @@ function renderEdit(root, bar) {
     el('div', 'Choose paper size', oc, 'opt-label spaced');
     const stSize = el('div', null, oc, 'tiles');
     [
-      ['A4', 'A4 (Standard)', '8.3 × 11.7 in · 1×'],
-      ['A3', 'A3 (Large)', '11.7 × 16.5 in · 2×'],
-      ['A2', 'A2 (Poster)', '16.5 × 23.4 in · 4×'],
-      ['A1', 'A1 (Banner)', '23.4 × 33.1 in · 8×']
+      ['A4', 'A4 (Standard)', `8.3 × 11.7 in · 1×`],
+      ['A3', 'A3 (Large)', `11.7 × 16.5 in · ${sizeMult('A3')}×`],
+      ['A2', 'A2 (Poster)', `16.5 × 23.4 in · ${sizeMult('A2')}×`],
+      ['A1', 'A1 (Banner)', `23.4 × 33.1 in · ${sizeMult('A1')}×`]
     ].forEach(([val, label, sub]) => {
       const b = el('button', null, stSize, 'tile compact' + ((i.size || 'A4') === val ? ' on' : ''));
       b.type = 'button';
