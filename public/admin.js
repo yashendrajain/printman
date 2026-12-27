@@ -197,7 +197,10 @@ function renderWelcome(root) {
   const wrap = el('div', null, root, 'saas-auth-wrap');
   const card = el('div', null, wrap, 'saas-auth-card');
   card.style.textAlign = 'center';
-  el('div', 'Printman SaaS', card, 'saas-brand');
+  const wLogo = el('img', null, card);
+  wLogo.src = '/logo.png';
+  wLogo.alt = 'Printman';
+  wLogo.style.cssText = 'height:46px;width:auto;display:block;margin:0 auto 12px';
   svg(ICO.printer, card, 'saas-hero-illu');
   el('h1', 'Hi Printman', card, 'saas-title');
   el('p', 'Digital printing management software for modern print shops. Manage orders, direct print from PC or phone, track repeat customers, and get your own shop QR.', card, 'saas-sub');
@@ -610,7 +613,10 @@ function renderQRTab(v) {
   const standeeWrap = el('section', null, grid);
   const standee = el('div', null, standeeWrap, 'qr-standee');
   standee.id = 'qrPrintArea';
-  el('div', 'Printman', standee, 'saas-brand').style.marginBottom = '8px';
+  const qLogo = el('img', null, standee);
+  qLogo.src = '/logo.png';
+  qLogo.alt = 'Printman';
+  qLogo.style.cssText = 'height:32px;width:auto;border:0;padding:0;background:transparent;margin:0 auto 10px;display:block';
   el('h3', s.name || 'Print Store', standee);
   el('p', 'Scan to upload PDF or photos & print directly', standee);
   const im = el('img', null, standee);
@@ -758,6 +764,10 @@ function renderDashboard(root) {
   // Desktop left sidebar
   const side = el('aside', null, shell, 'saas-sidebar');
   const sb = el('div', null, side, 'saas-side-brand');
+  const sLogo = el('img', null, sb);
+  sLogo.src = '/logo.png';
+  sLogo.alt = 'Printman';
+  sLogo.style.cssText = 'height:28px;width:auto;display:block;margin-bottom:6px';
   el('strong', s.name || 'Printman', sb);
   el('span', s.owner_name ? `Owner: ${s.owner_name}` : 'Printman SaaS', sb);
 

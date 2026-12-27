@@ -700,29 +700,69 @@ async function track() {
         if(!o.expired){const pay=btn('Pay ₹'+payAmt+' with '+paymentName(o.payment_method),s,()=>payOnline(k,o,pay),'pri')}
         if(o.expired)el('p','Upload expired. Ask the shop for help if you were debited.',s);
         paymentControls(s,k,o);
-      }else if (waitingUpi&&!o.expired) {
-        // Remove underlying card when showing Razorpay-style payment gateway modal
+      }else if (waitingUpi && !o.expired && o.utr) {
+        // Dedicated "Payment Under Review" screen after customer submits 12-digit UTR
+        const rvBadge = el('div', null, s, 'status-pill');
+        rvBadge.style.cssText = 'background:#fff8e1;color:#8c5a00';
+        el('span', null, rvBadge, 'status-dot').style.background = '#f59e0b';
+        el('span', 'Payment Status: In Review', rvBadge);
+
+        el('h2', `Order #${o.no} — Pending Payment Approval`, s).style.marginTop = '4px';
+        el('p', `Your payment of ₹${payAmt} is under review.`, s).style.cssText = 'font-weight:700;color:var(--ink);margin:6px 0';
+        el('div', `UTR submitted: ${o.utr}. Once approved by ${S.shop || 'the merchant'}, your payment status will update here automatically and your receipt will be ready to download.`, s, 'co-note');
+
+        const ts = el('div', null, s, 'track-steps');
+        ['Received', 'Approval', 'Printing', 'Ready'].forEach((label, n) => {
+          el('div', label, ts, 'track-step' + (n <= 1 ? ' done' : ''));
+        });
+
+        el('small', 'Checking for merchant approval automatically…', s).style.cssText = 'display:block;text-align:center;color:var(--muted);margin:10px 0';
+        btn('Refresh Status', s, () => { tracked = ''; track(); }, 'btn-outline-green').style.width = '100%';
+      }else if (waitingUpi && !o.expired) {
+        // Remove underlying card when showing Printman Scan QR Payment Modal (NO app redirects!)
         s.remove();
         const back = el('div', null, a, 'pg-backdrop');
         const modal = el('div', null, back, 'pg-modal');
 
         const head = el('div', null, modal, 'pg-head');
         const htop = el('div', null, head, 'pg-head-top');
-        el('span', 'Printman Pay • UPI', htop, 'pg-secure');
-        el('span','Order #'+o.no,htop,'pg-shop');
+        const brandPill = el('span', null, htop);
+        brandPill.style.cssText = 'background:#fff;border-radius:10px;padding:4px 10px;display:inline-flex;align-items:center';
+        const logoImg = el('img', null, brandPill);
+        logoImg.src = '/logo.png';
+        logoImg.alt = 'Printman';
+        logoImg.style.cssText = 'height:22px;width:auto;display:block';
+        el('span', 'Order #' + o.no, htop, 'pg-shop');
         el('div', S.shop || 'Print Store', head, 'pg-shop');
         const ar = el('div', null, head, 'pg-amt-row');
         el('div', '₹' + payAmt, ar, 'pg-amt');
-        btn('Close',ar,()=>{back.remove();el('p','Order #'+o.no+' · Payment pending',pad);btn('Resume UPI',pad,()=>{tracked='';track()},'pri')},'pill-ghost');
+        btn('Pay at counter', ar, () => {
+          back.remove();
+          const fc = el('section', null, pad, 'enter');
+          el('h2', `Order #${o.no} — Pay at counter`, fc);
+          el('p', `Your order has been successfully placed to ${S.shop || 'the shop'}. Please pay ₹${payAmt} at the counter.`, fc);
+          btn('Pay by UPI QR instead', fc, () => { tracked = ''; track(); }, 'btn-outline-green').style.width = '100%';
+        }, 'pill-ghost');
 
         const body = el('div', null, modal, 'pg-body');
 
+        // Lottie Order Placed Animation
+        const lotWrap = el('div', null, body);
+        lotWrap.style.cssText = 'text-align:center;margin-bottom:10px';
+        const lot = el('iframe', null, lotWrap);
+        lot.src = 'https://lottie.host/embed/b88f6cc1-c9fd-453e-9c1a-00d6a84fd2e2/dAsXTmWQSG.json';
+        lot.title = 'Order placed';
+        lot.style.cssText = 'width:110px;height:110px;border:0;margin:0 auto;display:block;pointer-events:none';
+        el('div', `Order successfully placed to ${S.shop || 'the shop'}!`, lotWrap).style.cssText = 'font-size:0.9rem;font-weight:800;color:var(--green);margin-top:2px';
+        el('small', 'Scan the QR or copy the UPI ID below to complete payment (no redirect).', lotWrap).style.color = 'var(--muted)';
+
         if (o.upiQr) {
           const qw = el('div', null, body, 'pg-qr-wrap');
+          qw.style.marginTop = '10px';
           const im = el('img', null, qw);
           im.src = o.upiQr;
-          im.alt = 'Dynamic UPI QR';
-          el('small', 'Scan this QR with GPay, PhonePe, Paytm or BHIM.', qw);
+          im.alt = 'Scan UPI QR';
+          el('small', 'Scan with GPay, PhonePe, Paytm or any UPI app.', qw);
           const dlQr = btn('Save QR Image', qw, () => {
             const dl = document.createElement('a');
             dl.href = o.upiQr;
@@ -732,45 +772,37 @@ async function track() {
           dlQr.style.cssText = 'display:block;margin:8px auto 0;padding:6px 14px;font-size:0.78rem';
         }
 
-        // Multiple UPI app buttons (YouPI-PG style — Android intent:// + iOS schemes)
-        const upiParams = `pa=${encodeURIComponent(S.upi)}&pn=${encodeURIComponent(S.shop)}&am=${payAmt}&cu=INR&tn=${encodeURIComponent('Printman Order ' + o.no)}`;
-        const ua = navigator.userAgent || '';
-        const isAndroid = /android/i.test(ua);
-        const isMobile = isAndroid || /iPhone|iPad|iPod/i.test(ua);
-        const appsTitle = el('small', 'Pay with your UPI app:', body);
-        appsTitle.style.cssText = 'display:block;text-align:center;color:var(--muted);margin:10px 0 6px;font-size:0.76rem;font-weight:700';
-        const apps = el('div', null, body, 'pg-apps');
-        const appLinks = isAndroid ? [
-          ['Google Pay', `intent://pay?${upiParams}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`],
-          ['PhonePe', `intent://pay?${upiParams}#Intent;scheme=upi;package=com.phonepe.app;end`],
-          ['Paytm', `intent://pay?${upiParams}#Intent;scheme=upi;package=net.one97.paytm;end`]
-        ] : [
-          ['Google Pay', `tez://upi/pay?${upiParams}`],
-          ['PhonePe', `phonepe://pay?${upiParams}`],
-          ['Paytm', `paytmmp://pay?${upiParams}`]
-        ];
-        appLinks.forEach(([lbl, href]) => {
-          const ab = el('a', lbl, apps, 'pg-app-btn');
-          ab.href = href;
-          if (!isMobile) {
-            ab.onclick = e => {
-              e.preventDefault();
-              toast('Scan the QR code or copy the UPI ID on your phone to pay with ' + lbl + '.');
-            };
-          }
-        });
-        const anyApp = el('a', `Any UPI App (BHIM / CRED / GPay / PhonePe)`, body, 'btn btn-outline-green');
-        anyApp.style.cssText = 'width:100%;margin-bottom:10px;font-size:0.82rem';
-        anyApp.href = `upi://pay?${upiParams}`;
+        // Copy UPI ID & Exact Amount box (NO app redirects!)
+        const copyBox = el('div', null, body);
+        copyBox.style.cssText = 'background:#f4f8f3;border:1.5px solid #c5e3bf;border-radius:14px;padding:12px;margin:10px 0';
+        const vpaRow = el('div', null, copyBox, 'row');
+        vpaRow.style.cssText = 'margin-top:0;flex-wrap:nowrap;gap:8px';
+        const vpaCode = el('code', S.upi, vpaRow);
+        vpaCode.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:0.82rem;font-weight:700';
+        const copyVpa = btn('Copy UPI ID', vpaRow, async () => {
+          try {
+            await navigator.clipboard.writeText(S.upi);
+            copyVpa.textContent = 'Copied! ✓';
+            toast('UPI ID copied!');
+            setTimeout(() => { copyVpa.textContent = 'Copy UPI ID'; }, 2000);
+          } catch { toast('Select the UPI ID to copy it.'); }
+        }, 'pri');
+        copyVpa.style.cssText = 'padding:8px 12px;font-size:0.78rem;white-space:nowrap';
 
-        el('p','Scan the QR or pay the exact amount in your UPI app. Check the recipient name before paying.',body);
-        el('strong',S.upi,body);
-        btn('Copy UPI ID',body,async()=>{
-          try{await navigator.clipboard.writeText(S.upi);toast('UPI ID copied')}catch{toast('Select the UPI ID to copy it.')}
-        },'btn-outline-green');
-        el('p','If declined, check your transaction history. If debited, do not pay again. Otherwise ask the shop to collect cash.',body,'co-note');
-        paymentControls(body,k,o);
-        el('div', 'A reference alone does not confirm payment.', modal, 'pg-foot');
+        const amtRow = el('div', null, copyBox, 'row');
+        amtRow.style.cssText = 'margin-top:8px;flex-wrap:nowrap;gap:8px;align-items:center';
+        el('small', `Exact amount: ₹${payAmt}`, amtRow).style.cssText = 'flex:1;font-weight:700;color:var(--ink)';
+        const copyAmt = btn('Copy Amount', amtRow, async () => {
+          try {
+            await navigator.clipboard.writeText(payAmt);
+            copyAmt.textContent = 'Copied! ✓';
+            setTimeout(() => { copyAmt.textContent = 'Copy Amount'; }, 2000);
+          } catch {}
+        }, 'btn-outline-green');
+        copyAmt.style.cssText = 'padding:5px 10px;font-size:0.75rem;white-space:nowrap';
+
+        paymentControls(body, k, o);
+        el('div', 'After submitting UTR, your payment enters review until approved by the merchant.', modal, 'pg-foot');
       } else {
         const sp = el('div', null, s, 'status-pill');
         el('span', null, sp, 'status-dot');
@@ -790,7 +822,7 @@ async function track() {
         if (o.paid) {
           el('div', `Payment confirmed${o.utr ? ' (UTR ' + o.utr + ')' : ''}. Show Order #${o.no} at the counter.`, s, 'co-note');
         } else if (o.status !== 'Cancelled') {
-          el('div', `Please pay ₹${o.total} at the counter when picking up your prints.`, s, 'co-note');
+          el('div', `Your order has been successfully placed to ${S.shop || 'the shop'}. Please pay ₹${o.total} at the counter when picking up your prints.`, s, 'co-note');
         }
       }
 

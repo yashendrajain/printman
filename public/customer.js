@@ -105,7 +105,7 @@ function paymentControls(parent,k,o){
     try{
       const {state}=await api('/track/'+k+(useRef?'/utr':'/reconcile'),useRef?{utr:n.value}:{});
       note.textContent=paymentMessages[state]||paymentMessages.review;
-      if(state==='paid'){n.blur();tracked='';await track()}
+      if(state==='paid'||state==='manual'){n.blur();tracked='';await track()}
     }catch(e){
       note.textContent=e.name==='TimeoutError'?'Check timed out. Retry the status check without paying again.':e.message;
     }finally{
