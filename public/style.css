@@ -1340,6 +1340,11 @@ label {
 /* ══════════════════════════════════════════════════
    PRINTMAN SAAS OWNER PORTAL (Mobile + PC Responsive)
    ══════════════════════════════════════════════════ */
+html:has(.saas-auth-wrap) {
+  overflow: hidden;
+  height: 100%;
+}
+
 body:has(.saas-auth-wrap),
 body:has(.saas-shell) {
   padding-bottom: 0;
@@ -1347,11 +1352,14 @@ body:has(.saas-shell) {
 
 body:has(.saas-auth-wrap) {
   overflow: hidden;
+  height: 100dvh;
+  background: var(--bg);
 }
 
 .saas-auth-wrap {
   height: 100dvh;
   overflow-y: auto;
+  overscroll-behavior: none;
   background: linear-gradient(180deg, var(--cream-top) 0%, var(--cream-mid) 36%, var(--bg) 100%);
   display: flex;
   align-items: center;
