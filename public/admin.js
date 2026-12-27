@@ -4,7 +4,7 @@ const TOKEN_KEY = 'printman_saas_token';
 try{localStorage.removeItem(TOKEN_KEY)}catch{}
 let stage = 'welcome'; // welcome | login | forgot | onboarding | dashboard
 let tab = 'Dashboard'; // Dashboard | Orders | Customers | QR | Settings
-let D = null, msg = '', okMsg = '', q = '', custQ = '', frame = null, pollTimer = null, loginEmailVal = '';
+let D = null, msg = '', okMsg = '', q = '', custQ = '', orderRange = 'today', frame = null, pollTimer = null, loginEmailVal = '';
 
 const el = (t, text, p, c) => {
   const e = document.createElement(t);
@@ -478,6 +478,112 @@ function renderOrdersTab(v) {
   s.placeholder = 'Search name, phone or order #';
   s.value = q;
   s.style.marginTop = '0';
+
+  const istDay = t => new Date(t).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const todayStr = istDay(Date.now());
+  const todayStartMs = Date.parse(todayStr + 'T00:00:00+05:30');
+  const rangeDefs = [
+    ['today', 'Today'],
+    ['yesterday', 'Yesterday'],
+    ['3d', 'Last 3 Days'],
+    ['7d', '1 Week'],
+    ['30d', '1 Month'],
+    ['all', 'All Time']
+  ];
+  const inRange = (o, key) => {
+    const t = Date.parse(o.at);
+    if (!Number.isFinite(t)) return false;
+    if (key === 'all') return true;
+    if (key === 'today') return istDay(t) === todayStr;
+    if (key === 'yesterday') return t >= todayStartMs - 86400000 && t < todayStartMs;
+    const days = key === '3d' ? 3 : key === '7d' ? 7 : 30;
+    return t >= todayStartMs - (days - 1) * 86400000;
+  };
+  const safePdfText = str => String(str || '').replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
+  const downloadOrdersPdf = async (key, label) => {
+    if (!window.PDFLib) { toast('PDF library unavailable. Reload page.'); return; }
+    const filtered = (D.orders || []).filter(o => inRange(o, key)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const { PDFDocument, StandardFonts, rgb } = PDFLib;
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+    const W = 595, H = 842, M = 36;
+    let pg = pdf.addPage([W, H]);
+    let y = H - 40;
+    const drawText = (txt, x, yy, size = 9, f = font, color = rgb(0.11, 0.11, 0.11)) => {
+      pg.drawText(safePdfText(txt), { x, y: yy, size, font: f, color });
+    };
+    const drawHeader = () => {
+      pg.drawRectangle({ x: 0, y: H - 68, width: W, height: 68, color: rgb(0.15, 0.5, 0.09) });
+      drawText(`${D.shop?.name || 'Printman Shop'} - Orders Report (${label})`, M, H - 30, 14, bold, rgb(1, 1, 1));
+      drawText(`Generated: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`, M, H - 50, 8.5, font, rgb(0.92, 0.98, 0.9));
+      y = H - 90;
+    };
+    drawHeader();
+    const live = filtered.filter(o => o.status !== 'Cancelled');
+    const paidSum = live.filter(o => o.paid).reduce((a, o) => a + Number(o.total || 0), 0);
+    const unpaidSum = live.filter(o => !o.paid).reduce((a, o) => a + Number(o.total || 0), 0);
+    const totalSum = live.reduce((a, o) => a + Number(o.total || 0), 0);
+    const pagesSum = live.reduce((a, o) => a + (o.items || []).reduce((p, i) => p + Number(i.pages || 0) * Number(i.copies || 1), 0), 0);
+    pg.drawRectangle({ x: M, y: y - 34, width: W - M * 2, height: 42, color: rgb(0.94, 0.97, 0.93) });
+    drawText(`Orders: ${filtered.length}   |   Pages: ${pagesSum}   |   Total: Rs.${totalSum.toFixed(2)}   |   Paid: Rs.${paidSum.toFixed(2)}   |   Unpaid: Rs.${unpaidSum.toFixed(2)}`, M + 10, y - 16, 9, bold, rgb(0.12, 0.35, 0.08));
+    y -= 52;
+    const cols = [['#', M], ['Date', M + 36], ['Customer', M + 118], ['Phone', M + 228], ['Method', M + 305], ['Status', M + 372], ['Payment', M + 435], ['Amount', M + 505]];
+    const drawTableHead = () => {
+      cols.forEach(([h, x]) => drawText(h, x, y, 8.5, bold, rgb(0.35, 0.37, 0.41)));
+      y -= 6;
+      pg.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.7, color: rgb(0.8, 0.82, 0.85) });
+      y -= 13;
+    };
+    drawTableHead();
+    if (!filtered.length) {
+      drawText('No orders found in this date range.', M, y, 10, font, rgb(0.4, 0.4, 0.4));
+    } else {
+      filtered.forEach(o => {
+        if (y < 48) { pg = pdf.addPage([W, H]); drawHeader(); drawTableHead(); }
+        drawText(String(o.no), cols[0][1], y, 8.5);
+        drawText(new Date(o.at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }), cols[1][1], y, 8.5);
+        drawText(String(o.name || '-').slice(0, 18), cols[2][1], y, 8.5);
+        drawText(String(o.phone || '-').slice(0, 12), cols[3][1], y, 8.5);
+        drawText(paymentName(o.payment_method).slice(0, 10), cols[4][1], y, 8.5);
+        drawText(String(o.status || '-').slice(0, 10), cols[5][1], y, 8.5);
+        drawText(o.paid ? 'PAID' : (o.utr ? 'REVIEW' : 'UNPAID'), cols[6][1], y, 8.5, bold, o.paid ? rgb(0.15, 0.5, 0.09) : rgb(0.75, 0.16, 0.24));
+        drawText('Rs.' + Number(o.total || 0).toFixed(2), cols[7][1], y, 8.5, bold);
+        y -= 16;
+      });
+    }
+    const bytes = await pdf.save();
+    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = `${D.shop?.slug || 'printman'}-orders-${key}.pdf`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    toast(`Downloaded ${label} PDF report (${filtered.length} orders)`);
+  };
+
+  // Date filter pill buttons
+  const filterRow = el('div', null, top, 'row');
+  filterRow.style.cssText = 'gap:6px;margin-top:10px;justify-content:flex-start';
+  rangeDefs.forEach(([key, label]) => {
+    const fb = btn(label, filterRow, () => {
+      orderRange = key;
+      render();
+    }, orderRange === key ? 'pri' : 'btn-outline-green');
+    fb.style.cssText = 'padding:6px 12px;font-size:0.78rem;border-radius:999px';
+  });
+
+  // PDF Report download buttons
+  const repRow = el('div', null, top, 'row');
+  repRow.style.cssText = 'gap:8px;margin-top:10px;justify-content:flex-start';
+  const selLabel = (rangeDefs.find(x => x[0] === orderRange) || rangeDefs[0])[1];
+  const dlSel = btn(`Download ${selLabel} PDF`, repRow, () => downloadOrdersPdf(orderRange, selLabel), 'pri');
+  dlSel.style.cssText = 'padding:8px 14px;font-size:0.8rem';
+  if (orderRange !== '30d') {
+    const dlMo = btn('Last 1 Month PDF', repRow, () => downloadOrdersPdf('30d', 'Last 1 Month'), 'btn-outline-green');
+    dlMo.style.cssText = 'padding:8px 14px;font-size:0.8rem';
+  }
+
   const note = el('small', 'Documents auto-delete after 15 minutes (or when Delivered/Cancelled). Customer name & phone remain saved for repeat-customer analytics.', top);
   note.style.display = 'block'; note.style.marginTop = '8px';
 
@@ -486,10 +592,11 @@ function renderOrdersTab(v) {
     list.textContent = '';
     const closed = o => ['Delivered', 'Cancelled'].includes(o.status) && (o.paid || o.status === 'Cancelled') ? 1 : 0;
     const rows = (D.orders || [])
+      .filter(o => inRange(o, orderRange))
       .filter(o => (o.name + ' ' + o.phone + ' #' + o.no).toLowerCase().includes(q.toLowerCase()))
       .sort((a, b) => closed(a) - closed(b));
     if (!rows.length) {
-      el('section', q ? 'No order matches your search.' : 'No orders yet. Share your shop QR code to receive prints.', list);
+      el('section', q ? 'No order matches your search in this range.' : `No orders for ${selLabel}. Choose another date filter above to view older orders.`, list);
       return;
     }
     rows.slice(0, 100).forEach(o => {
