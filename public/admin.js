@@ -123,7 +123,7 @@ function changeTab(key){
 function menu(){
   if(stage==='dashboard')commands(Object.fromEntries((D.role==='staff'?['Orders']:['Dashboard','Orders','Customers','QR','Settings']).map(k=>[k,()=>changeTab(k)])));
 }
-shortcut(menu);
+
 function searchPage(input,set){
   const search=debounce(()=>{if(input.isConnected)loadDashboard(true).catch(e=>toast(e.message))});
   input.oninput=()=>{++revision;set(input.value);page=0;search()};
@@ -1004,7 +1004,7 @@ function renderDashboard(root) {
   el('div', `${s.name || 'Printman'} • ${s.city || 'Digital Printing'}`, tl, 'saas-topbar-sub');
   const topActions = el('div', null, top);
   topActions.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0';
-  commandHint(topActions,menu,(D.role==='owner'?['Orders','Customers','Settings']:['Orders']).map(k=>[k,()=>changeTab(k)]));
+
   btn('↻ Refresh', topActions, () => act(async () => {}, ''), 'pill-ghost');
   btn('Logout', topActions, () => signOut(true), 'pill-ghost');
   const content = el('div', null, wrap, 'saas-content');

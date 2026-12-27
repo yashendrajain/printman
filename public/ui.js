@@ -32,19 +32,8 @@ function commands(actions){
   d.onclick=e=>{if(e.target===d)d.close()};
   d.onclose=()=>d.remove();document.body.append(d);d.showModal();f.focus();
 }
-function shortcut(run){
-  addEventListener('keydown',e=>{
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!e.repeat&&!document.querySelector('dialog[open]')){
-      e.preventDefault();run();
-    }
-  });
-}
-function commandHint(parent,run,actions){
-  const button=btn(/Mac|iPhone|iPad/.test(navigator.platform)?'⌘ K':'Ctrl K',parent,run,'pm-key');
-  button.title='Quick actions';button.setAttribute('aria-label','Quick actions');
-  button.setAttribute('aria-keyshortcuts','Control+K Meta+K');
-  flyout(button,actions);
-}
+function shortcut(){}
+function commandHint(){}
 function debounce(fn,ms=280){
   let timer;return (...args)=>{clearTimeout(timer);timer=setTimeout(()=>fn(...args),ms)};
 }

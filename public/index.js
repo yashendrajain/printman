@@ -238,7 +238,7 @@ function renderHome(root) {
   const hero = el('div', null, root, 'hero');
   const top = el('div', null, hero, 'hero-top');
   language(top);
-  commandHint(top,quick,[['Upload files',()=>{if(ready&&S.services?.docs!==false)$('pick').click()}],['Quick actions',quick]]);
+
   const shareB = el('button', null, top, 'icon-btn');
   shareB.type = 'button';
   shareB.setAttribute('aria-label', 'Share shop link');
