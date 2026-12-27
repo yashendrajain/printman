@@ -728,10 +728,10 @@ async function track() {
         const htop = el('div', null, head, 'pg-head-top');
         const brandPill = el('span', null, htop);
         brandPill.style.cssText = 'background:#fff;border-radius:10px;padding:4px 10px;display:inline-flex;align-items:center';
-        const logoImg = el('img', null, brandPill);
+        const logoImg = el('img', null, brandPill, 'pm-logo');
         logoImg.src = '/logo.png';
         logoImg.alt = 'Printman';
-        logoImg.style.cssText = 'height:22px;width:auto;display:block';
+        logoImg.style.cssText = 'height:24px;display:block';
         el('span', 'Order #' + o.no, htop, 'pg-shop');
         el('div', S.shop || 'Print Store', head, 'pg-shop');
         const ar = el('div', null, head, 'pg-amt-row');

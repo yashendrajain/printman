@@ -1815,7 +1815,7 @@ label {
   font-size: 0.85rem;
 }
 
-.qr-standee img {
+.qr-standee img:not(.pm-logo) {
   width: 220px;
   height: 220px;
   border-radius: 14px;
@@ -2031,7 +2031,8 @@ textarea{width:100%;min-height:94px;resize:vertical;display:block;margin-top:6px
 .pm-skeleton i:first-child{background-color:var(--cream-mid);height:220px}
 @keyframes pm-load{to{background-position:-150% 0}}
 .pg-modal{max-height:calc(100dvh - 32px);overscroll-behavior:contain}
-.pg-qr-wrap img,.co-thumb img,.qr-standee img{aspect-ratio:1;animation:pm-focus .24s ease-out}
+.pg-qr-wrap img:not(.pm-logo),.co-thumb img,.qr-standee img:not(.pm-logo){aspect-ratio:1;animation:pm-focus .24s ease-out}
+.pm-logo{width:auto!important;aspect-ratio:auto!important;max-width:100%;object-fit:contain!important;border:0!important;padding:0!important;background:transparent!important;border-radius:0!important}
 @keyframes pm-focus{from{filter:blur(7px);opacity:.5}}
 ::view-transition-old(root),::view-transition-new(root){animation-duration:.18s}
 .pm-steady .enter{animation:none}

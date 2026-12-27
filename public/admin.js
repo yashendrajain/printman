@@ -197,10 +197,10 @@ function renderWelcome(root) {
   const wrap = el('div', null, root, 'saas-auth-wrap');
   const card = el('div', null, wrap, 'saas-auth-card');
   card.style.textAlign = 'center';
-  const wLogo = el('img', null, card);
+  const wLogo = el('img', null, card, 'pm-logo');
   wLogo.src = '/logo.png';
   wLogo.alt = 'Printman';
-  wLogo.style.cssText = 'height:46px;width:auto;display:block;margin:0 auto 12px';
+  wLogo.style.cssText = 'height:46px;display:block;margin:0 auto 12px';
   svg(ICO.printer, card, 'saas-hero-illu');
   el('h1', 'Hi Printman', card, 'saas-title');
   el('p', 'Digital printing management software for modern print shops. Manage orders, direct print from PC or phone, track repeat customers, and get your own shop QR.', card, 'saas-sub');
@@ -223,6 +223,10 @@ function renderLogin(root) {
   const wrap = el('div', null, root, 'saas-auth-wrap');
   const card = el('div', null, wrap, 'saas-auth-card');
   btn('← Back', card, () => { stage = 'welcome'; render(); }, 'link-btn');
+  const lLogo = el('img', null, card, 'pm-logo');
+  lLogo.src = '/logo.png';
+  lLogo.alt = 'Printman';
+  lLogo.style.cssText = 'height:40px;display:block;margin:6px auto 12px';
   el('h1', 'Shopkeeper Sign In', card, 'saas-title').style.fontSize = '1.55rem';
   el('p', 'Accounts are created only by the Printman administrator. Public sign-up is disabled.', card, 'saas-sub');
 
@@ -613,10 +617,10 @@ function renderQRTab(v) {
   const standeeWrap = el('section', null, grid);
   const standee = el('div', null, standeeWrap, 'qr-standee');
   standee.id = 'qrPrintArea';
-  const qLogo = el('img', null, standee);
+  const qLogo = el('img', null, standee, 'pm-logo');
   qLogo.src = '/logo.png';
   qLogo.alt = 'Printman';
-  qLogo.style.cssText = 'height:32px;width:auto;border:0;padding:0;background:transparent;margin:0 auto 10px;display:block';
+  qLogo.style.cssText = 'height:38px;margin:0 auto 10px;display:block';
   el('h3', s.name || 'Print Store', standee);
   el('p', 'Scan to upload PDF or photos & print directly', standee);
   const im = el('img', null, standee);
@@ -764,10 +768,10 @@ function renderDashboard(root) {
   // Desktop left sidebar
   const side = el('aside', null, shell, 'saas-sidebar');
   const sb = el('div', null, side, 'saas-side-brand');
-  const sLogo = el('img', null, sb);
+  const sLogo = el('img', null, sb, 'pm-logo');
   sLogo.src = '/logo.png';
   sLogo.alt = 'Printman';
-  sLogo.style.cssText = 'height:28px;width:auto;display:block;margin-bottom:6px';
+  sLogo.style.cssText = 'height:30px;display:block;margin-bottom:6px';
   el('strong', s.name || 'Printman', sb);
   el('span', s.owner_name ? `Owner: ${s.owner_name}` : 'Printman SaaS', sb);
 
@@ -794,9 +798,10 @@ function renderDashboard(root) {
   const tl = el('div', null, top);
   el('h1', tab === 'QR' ? 'My Shop QR' : tab, tl, 'saas-topbar-title');
   el('div', `${s.name || 'Printman'} • ${s.city || 'Digital Printing'}`, tl, 'saas-topbar-sub');
-  btn('↻ Refresh', top, () => act(async () => {}, ''), 'pill-ghost');
-
-  if(D.role==='staff')btn('Sign out',top,()=>signOut(true),'pill-ghost');
+  const topActions = el('div', null, top);
+  topActions.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0';
+  btn('↻ Refresh', topActions, () => act(async () => {}, ''), 'pill-ghost');
+  btn('Logout', topActions, () => signOut(true), 'pill-ghost');
   const content = el('div', null, wrap, 'saas-content');
   if (msg) el('section', msg, content, 'err');
   if (okMsg) el('div', okMsg, content, 'saas-demo-box');
