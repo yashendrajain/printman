@@ -319,55 +319,6 @@ app.get('/api/track/:k', h(async (q, r) => {
     checkoutStarted:!!o.gateway_id,utr:paid?utr:o.submitted_utr, shop: shopName, upi, upiUrl, upiQr });
 }));
 
-// ── Signed webhook for self-hosted mynkdev-21/upi-gateway (order.paid / order.expired) ──
-// Header: X-Webhook-Signature: t=<unix>,v1=<hmac_sha256_hex>
-app.post('/api/webhooks/upi-gateway', h(async (q, r) => {
-  const secret = process.env.UPI_GATEWAY_WEBHOOK_SECRET || '';
-  if (!secret || secret.length < 16) throw bad('UPI gateway webhook secret not configured.', 503);
-  const sigHeader = String(q.get('x-webhook-signature') || '');
-  const parts = Object.fromEntries(sigHeader.split(',').map(p => p.trim().split('=')));
-  const ts = Number(parts.t);
-  const v1 = String(parts.v1 || '');
-  if (!Number.isFinite(ts) || !v1 || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
-    throw bad('Invalid or expired webhook signature.', 401);
-  }
-  const raw = q.rawBody || JSON.stringify(q.body || {});
-  const expectRaw = crypto.createHmac('sha256', secret).update(raw).digest('hex');
-  const expectTs = crypto.createHmac('sha256', secret).update(`${ts}.${raw}`).digest('hex');
-  if (!same(v1, expectRaw) && !same(v1, expectTs)) throw bad('Invalid webhook signature.', 401);
-
-  const event = String(q.body?.event || q.body?.type || '').toLowerCase();
-  const data = q.body?.data || q.body || {};
-  const orderNo = Number(data.orderNo || data.order_no || String(data.reference || data.merchant_order_id || '').replace(/\D/g, ''));
-  const shopId = process.env.UPI_GATEWAY_SHOP_ID || null;
-  if (!Number.isInteger(orderNo) || orderNo <= 0) throw bad('Invalid order reference.');
-
-  if (event === 'order.expired') {
-    return r.json({ ok: true, event, ignored: true });
-  }
-  if (event !== 'order.paid') {
-    return r.json({ ok: true, event, ignored: true });
-  }
-  const amount = Number(data.amount);
-  const utr = String(data.utr || data.bank_ref || data.reference_id || '').trim();
-  if (!Number.isFinite(amount) || amount <= 0) throw bad('Invalid amount.');
-  if (utr && !/^\d{12}$/.test(utr)) throw bad('Invalid UTR.');
-
-  let query = sb.from('orders').select('*').eq('no', orderNo).neq('status', 'Cancelled');
-  if (shopId) query = query.eq('shop_id', shopId);
-  const o = ok(await query.maybeSingle());
-  if (!o) throw bad('Order not found.', 404);
-  if (o.paid) return r.json({ ok: true, orderNo: o.no, alreadyPaid: true });
-  if (Math.abs(Number(o.pay_amount || o.total) - amount) > 0.005) throw bad('Amount mismatch.', 409);
-
-  const patch = { paid: true, paid_at: new Date().toISOString() };
-  if (utr) patch.utr = utr;
-  const upd = await sb.from('orders').update(patch).eq('no', o.no).eq('paid', false).select('no').maybeSingle();
-  if (upd.error?.code === '23505') throw bad('UTR already used.', 409);
-  ok(upd);
-  r.json({ ok: true, orderNo: o.no, status: 'paid' });
-}));
-
 // ── Shopkeeper Auth (NO public sign-up) ──
 app.post('/api/auth/login', h(async (q, r) => {
   const email = String(q.body?.email || '').trim().toLowerCase();
