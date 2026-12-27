@@ -14,7 +14,7 @@ hosting protection without altering their body or signature headers.
 
 Choose Cashfree or Razorpay, or configure both. Each credential set is mapped
 to one shop UUID on this deployment. Find it in admin Settings. Other shops
-use counter payments. Credentials belong to the merchant who receives funds.
+can use counter payments or direct UPI with manual review. Credentials belong to the merchant who receives funds.
 A personal UPI ID alone does not enable automatic confirmation.
 
 Cashfree hosted checkout
@@ -52,13 +52,23 @@ How to use
 ----------
 Customers select a configured provider at checkout, then select an available
 UPI app or QR in its hosted interface. Payment choices depend on the merchant,
-app, browser and device. Personal UPI deep links are no longer offered for
-new website payments. No SMS or Gmail access is required. The former
-/api/webhooks/upi listener is disabled. Older direct UPI orders still need
-the owner to check bank credit. A UTR for an unrelated transfer cannot verify
-a hosted checkout.
+app, browser and device. No SMS or Gmail access is required.
 
+Direct UPI is available when the shop saves a UPI ID in Settings. Clear
+that ID to disable QR checkout for new orders. The shop receives the order
+when it is placed. A submitted UTR appears under Orders → UPI review on
+the next dashboard refresh. No separate WhatsApp or email is sent.
+An owner must independently check the bank credit, amount and reference.
+Only confirm a matching payment. Complete is off by default for reviews
+so the files remain available until delivery or expiry. If a customer made
+a typo, use Correct UTR on their tracking page and refresh the shop view.
+The 15-minute file timer keeps running while payments are pending.
+
+Hosted payments
+---------------
 Use Verify UTR for a 12-digit bank reference, or Check payment status.
+A pending hosted reference is visible to the owner as Awaiting gateway.
+Only the provider verification flow can confirm a started hosted payment.
 A UTR starts a provider lookup and is checked against the reference if present.
 A captured payment against the exact order can also be confirmed without
 a UTR. The backend never uses a typed number as proof of payment.
@@ -70,7 +80,7 @@ must be reconciled in the provider dashboard.
 
 For physical sales choose New sale. For an existing order choose Receive
 payment. Confirm cash only after counting it or counter UPI only after
-checking bank credit independently. Mark complete is selected by default.
+checking bank credit independently. For counter orders Complete starts selected.
 Untick it if you still need to print the files. Completed orders remove
 access to files and show only Receipt. A started online transaction cannot
 be overwritten by a cash payment. Keep the order open for reconciliation
@@ -88,3 +98,16 @@ your approved merchant account before onboarding shops.
 This archive uses gateway REST APIs and hosted browser checkout, not a
 self-hosted SMS payment observer. Local tests use simulated gateway responses,
 embedded PostgreSQL and DOM checks, not a live banking environment.
+
+Upgrade checks
+--------------
+Reapply setup.sql before publishing this build. The Orders tab calls the
+new pm_orders function. Date ranges use Indian local days. Reports fetch
+all matching pages and can change if new orders arrive during export.
+The dashboard refreshes about every eight seconds when visible and idle.
+Use Refresh for a manual check. Ctrl K or Command K opens quick actions.
+Phone back gestures use browser history. Native preview depends on the OS
+and browser. Reduced motion skips the counter interstitial animation.
+The local check uses embedded Lottie shape data with an SVG trim player.
+Check the updated shop profile, language, address map, order, payment,
+receipt, file expiry and mobile layout in staging before production.

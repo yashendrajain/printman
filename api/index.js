@@ -319,7 +319,7 @@ app.get('/api/track/:k', h(async (q, r) => {
   }
   let upiUrl = '', upiQr = '';
   const expired=!o.manual&&o.items.some(i=>Date.now()>=(i.uploadedAt||Date.parse(o.at))+FILE_TTL_MS);
-  if (!expired && !paid && status !== 'Cancelled' && payment_method==='upi' && upi) {
+  if (!o.submitted_utr && !expired && !paid && status !== 'Cancelled' && payment_method==='upi' && upi) {
     upiUrl = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(shopName)}&am=${pay_amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Printman Order ' + no)}`;
     if (payment_method === 'upi') {
       upiQr = await cached('upi:'+crypto.createHash('sha256').update(upiUrl).digest('hex'),()=>QR.toDataURL(upiUrl, { width: 420, margin: 2, color: { dark: '#1c1c1c', light: '#ffffff' } }));
@@ -451,11 +451,17 @@ app.get('/api/saas/dashboard', auth, h(async (q, r) => {
   const kind=owner&&['expenses','customers'].includes(q.query.kind)?q.query.kind:'orders';
   const term=String(q.query.term||'').trim().slice(0,80);
   const rows=async k=>ok(await sb.rpc('pm_page',{sid:shop.id,kind:k,term:k===kind?term:'',skip_rows:k===kind?page*25:0}));
-  const [orders,customers,expenses,stats]=await Promise.all([rows('orders'),owner?rows('customers'):[],owner?rows('expenses'):[],owner?sb.rpc('pm_stats',{sid:shop.id}).then(ok):{}]);
+  const period=kind==='orders'&&['today','yesterday','3d','7d','30d','review'].includes(q.query.period)?q.query.period:'all';
+  const fetchOrders=()=>sb.rpc('pm_orders',{sid:shop.id,term:kind==='orders'?term:'',skip_rows:kind==='orders'?page*25:0,period}).then(ok);
+  if(kind==='orders'&&q.query.only==='orders'){
+    const {orders,reviews}=await fetchOrders();
+    return r.json({orders:orders.slice(0,25),reviews,more:orders.length>25,page});
+  }
+  const [{orders,reviews},customers,expenses,stats]=await Promise.all([fetchOrders(),owner?rows('customers'):[],owner?rows('expenses'):[],owner?sb.rpc('pm_stats',{sid:shop.id}).then(ok):{}]);
   const more=({orders,customers,expenses})[kind].length>25;
   const shopUrl = `${origin}/?shop=${encodeURIComponent(shop.slug)}`;
   const qr = await cached('qr:'+shopUrl,()=>QR.toDataURL(shopUrl, { width: 640, margin: 2, color: { dark: '#1c1c1c', light: '#ffffff' } }));
-  r.json({ shop: publicShop(shop), orders:orders.slice(0,25), expenses:expenses.slice(0,25), customers:customers.slice(0,25), shopUrl, qr,stats,gateways:['cashfree','razorpay'].filter(m=>gateway.enabled(shop.id,m)),more,page,role:q.auth.role });
+  r.json({ reviews,shop: publicShop(shop), orders:orders.slice(0,25), expenses:expenses.slice(0,25), customers:customers.slice(0,25), shopUrl, qr,stats,gateways:['cashfree','razorpay'].filter(m=>gateway.enabled(shop.id,m)),more,page,role:q.auth.role });
 }));
 
 app.get('/api/saas/file/:no/:id', auth, h(async (q, r) => {
@@ -502,6 +508,8 @@ app.post('/api/saas/order/:no', auth, h(async (q, r) => {
     if (paid && o.status === 'Cancelled') throw bad('This order is cancelled.');
     if(o.paid)throw bad('Already paid. Refresh this order.',409);
     const method=q.body.method;
+    if(o.submitted_utr && (method!=='upi'||String(q.body.utr)!==o.submitted_utr))
+      throw bad('Review the latest UPI reference before confirming payment.',409);
     if(!['cash','upi'].includes(method))throw bad('Choose the payment method.');
     if(method==='upi'){
       if(!/^\d{12}$/.test(q.body.utr||''))throw bad('Confirm the bank credit and enter a valid UTR.');
@@ -515,6 +523,7 @@ app.post('/api/saas/order/:no', auth, h(async (q, r) => {
     u.paid_at = paid ? new Date().toISOString() : null;
   }
   let change=sb.from('orders').update(u).eq('no',o.no).eq('shop_id',q.auth.sid).eq('paid',o.paid).eq('status',o.status);
+  if(paid||status==='Cancelled')change=o.submitted_utr?change.eq('submitted_utr',o.submitted_utr):change.is('submitted_utr',null);
   if(gateway.hosted(o.payment_method)&&(status==='Cancelled'||paid))change=change.is('gateway_id',null);
   const written=await change.select('no').maybeSingle();
   if(written.error?.code==='23505')throw bad('This reference was used on another order.',409);
@@ -576,10 +585,6 @@ app.post('/api/saas/settings', auth, h(async (q, r) => {
     };
   }
   let upd = await sb.from('shops').update(patch).eq('id', q.auth.sid).select('*').single();
-  if (upd.error && /services/i.test(upd.error.message || '')) {
-    delete patch.services;
-    upd = await sb.from('shops').update(patch).eq('id', q.auth.sid).select('*').single();
-  }
   const updated = ok(upd);
   r.json({ shop: publicShop(updated) });
 }));

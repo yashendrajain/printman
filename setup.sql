@@ -195,6 +195,28 @@ select jsonb_build_object(
 ) from live
 $$;
 
+create index if not exists pm_review on public.orders(shop_id,no desc)
+ where not paid and payment_method in ('upi','cashfree','razorpay') and submitted_utr is not null and status<>'Cancelled';
+create or replace function public.pm_orders(sid uuid,term text,skip_rows int,period text)
+returns jsonb language sql stable set search_path='' as $$
+ with bounds as (select date_trunc('day',now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata' as midnight),
+ page_rows as (
+ select no,name,phone,at,status,items,manual,paid,paid_at,total,pay_amount,payment_method,
+ gateway_id is not null as checkout_started,coalesce(utr,submitted_utr) as utr,
+ (not paid and payment_method in ('upi','cashfree','razorpay') and submitted_utr is not null and status<>'Cancelled') as review
+ from public.orders cross join bounds where shop_id=sid
+ and (term='' or strpos(lower(concat_ws(' ',name,phone,'#'||no,submitted_utr,utr)),lower(term))>0)
+ and (period in ('all','review') or at>=midnight-case period when 'yesterday' then interval '24 hours'
+ when '3d' then interval '48 hours' when '7d' then interval '144 hours' when '30d' then interval '696 hours' else interval '0' end)
+ and (period<>'yesterday' or at<midnight)
+ and (period<>'review' or (not paid and payment_method in ('upi','cashfree','razorpay') and submitted_utr is not null and status<>'Cancelled'))
+ order by review desc,(status in ('Delivered','Cancelled')),no desc limit 26 offset greatest(0,skip_rows))
+ select jsonb_build_object('orders',coalesce((select jsonb_agg(p) from page_rows p),'[]'),
+ 'reviews',(select count(*) from public.orders where shop_id=sid and not paid and payment_method in ('upi','cashfree','razorpay') and submitted_utr is not null and status<>'Cancelled'))
+$$;
+revoke execute on function public.pm_orders(uuid,text,int,text) from public,anon,authenticated;
+grant execute on function public.pm_orders(uuid,text,int,text) to service_role;
+
 create or replace function public.pm_page(sid uuid,kind text,term text,skip_rows int)
 returns jsonb language plpgsql stable set search_path='' as $$
 begin

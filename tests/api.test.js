@@ -24,6 +24,10 @@ global.fetch=async(input,options)=>{
   const payload=options.body?JSON.parse(options.body):null;
   const result=data=>Response.json(data);
   if(path.endsWith('/shop_users'))return result([{role,password_hash:'test-hash',email:'staff@example.org',shops:shop}]);
+  if(path.endsWith('/pm_orders')){
+    assert.equal(payload.sid,sid);assert.equal(payload.period,'review');assert.equal(payload.skip_rows,0);
+    return result({orders:[{no:order.no,review:true,utr:order.submitted_utr}],reviews:1});
+  }
   if(path.endsWith('/pm_ahead'))return result(0);
   if(path.endsWith('/shops'))return result([shop]);
   if(path.endsWith('/pm_expired'))return result([{name:'expired'}]);
@@ -121,7 +125,15 @@ test('walk-in billing, bank review, cash confirmation and receipt privacy',async
   order.payment_method='upi';order.paid=false;
   assert.equal((await request('track/'+key+'/utr',{utr:'123456789012'})).status,200);
   assert.equal(order.paid,false);
+  const inbox=await request('saas/dashboard?kind=orders&only=orders&period=review',null,headers);
+  assert.equal(inbox.body.reviews,1);assert.equal(inbox.body.orders[0].utr,'123456789012');
   assert.equal((await request('track/'+key)).body.receipt,null);
+  assert.equal((await request('track/'+key+'/utr',{utr:'123456789012'})).body.state,'manual');
+  assert.equal((await request('saas/order/1',{paid:true,method:'upi',utr:'111122223333'},headers)).status,409);
+  assert.equal((await request('saas/order/1',{paid:true,method:'cash'},headers)).status,409);
+  assert.equal(order.paid,false);
+  assert.equal((await request('saas/order/1',{paid:true,method:'upi',utr:'123456789012'},headers)).status,200);
+  assert.equal(order.submitted_utr,null);assert.equal(order.paid,true);
 });
 test('receipt redaction',()=>{
   const {receipt}=require('../lib/sales');
@@ -142,6 +154,8 @@ test('Cashfree requires a signed event and matching provider capture',async()=>{
     payment_status:'SUCCESS',is_captured:false,payment_group:'upi',bank_reference:'123456789012'};
   attempts=[p];
   assert.equal((await submit(p.bank_reference)).body.state,'pending');assert.equal(order.paid,false);
+  assert.equal(order.submitted_utr,p.bank_reference);
+  assert.equal((await request('track/'+key)).body.utr,p.bank_reference);
   p.is_captured=true;
   assert.equal((await submit('999999999999')).body.state,'mismatch');assert.equal(order.paid,false);
   const event={type:'PAYMENT_SUCCESS_WEBHOOK',data:{order:{order_id:p.order_id},payment:{cf_payment_id:p.cf_payment_id}}};
@@ -159,5 +173,5 @@ test('Cashfree requires a signed event and matching provider capture',async()=>{
   assert.equal((await send()).status,200);assert.equal(order.payment_id,'cf_456789');
   order.paid=false;order.payment_id=null;
   assert.equal((await submit(p.bank_reference)).body.state,'paid');
-  assert.equal(order.utr,p.bank_reference);
+  assert.equal(order.submitted_utr,null);assert.equal(order.utr,p.bank_reference);
 });

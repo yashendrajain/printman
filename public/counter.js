@@ -32,8 +32,9 @@ function collect(o){
   };
   method.value=o.utr?'upi':'cash';method.onchange();
   const label=el('label',null,d),complete=el('input',null,label);
-  complete.type='checkbox';complete.checked=true;complete.disabled=o.manual;
+  complete.type='checkbox';complete.checked=!o.review||!!o.manual;complete.disabled=o.manual;
   label.append(' Mark order complete and remove print files');
+  if(o.review){method.disabled=true;ref.readOnly=true}
   const error=el('p','',d,'err');
   const submit=btn('OK · Confirm receipt',d,async()=>{
     submit.disabled=true;

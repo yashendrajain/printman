@@ -87,16 +87,26 @@ function signOut(goLogin = true) {
 }
 
 let page=0,revision=0;
+let saving=false,refreshRows=null,mutations=0;
 async function loadDashboard(focus=false,background=false){
+  if(saving||mutations)return;
   const id=++revision,oldTab=tab;
   const kind=tab==='Customers'?'customers':tab==='Settings'?'expenses':'orders';
   const term=tab==='Orders'?q:tab==='Customers'?custQ:'';
-  const result=await api('/saas/dashboard?'+new URLSearchParams({kind,term,page}));
+  const partial=tab==='Orders'&&D?.role&&stage==='dashboard'&&Array.isArray(D.orders);
+  const params=new URLSearchParams({kind,term,page,period:tab==='Orders'?orderRange:'all'});
+  if(partial)params.set('only','orders');
+  const data=await api('/saas/dashboard?'+params);
+  const result=partial?{...D,...data}:data;
   if(id!==revision||tab!==oldTab||stage!=='dashboard')return;
-  if(tab==='Settings'&&document.querySelector('.saas-content [data-dirty]')&&oldTab==='Settings'&&!okMsg)return;
-  if(background&&document.activeElement.matches('input,textarea,select,button'))return;
+  if(saving||mutations||tab==='Settings'&&document.querySelector('.saas-content [data-dirty]'))return;
+  if(background&&(document.activeElement.matches('input,textarea,select')||document.querySelector('dialog[open],.ord-card button:disabled,.ord-card :active')))return;
+  if(background&&!partial&&JSON.stringify(D)===JSON.stringify(result))return;
+  const patch=background&&partial&&refreshRows&&D.more===result.more&&D.reviews===result.reviews;
+  if(background&&result.reviews>D.reviews)toast('New UPI reference received. Check UPI review.');
   D=result;
   if(D.role==='staff')tab='Orders';
+  if(patch&&refreshRows())return;
   render();
   if(focus){
     const input=document.querySelector('.saas-content input');
@@ -105,29 +115,44 @@ async function loadDashboard(focus=false,background=false){
 }
 function changeTab(key){
   if(stage!=='dashboard')return;
+  if(saving||mutations)return toast('Saving changes…');
+  if(tab==='Settings'&&document.querySelector('[data-dirty]')&&!confirm('Discard unsaved changes?'))return;
   tab=key;page=0;q=custQ=msg=okMsg='';
   animateView(render);loadDashboard().catch(e=>toast(e.message));
 }
 function menu(){
   if(stage==='dashboard')commands(Object.fromEntries((D.role==='staff'?['Orders']:['Dashboard','Orders','Customers','QR','Settings']).map(k=>[k,()=>changeTab(k)])));
 }
-// Keyboard shortcuts disabled
+shortcut(menu);
 function searchPage(input,set){
   const search=debounce(()=>{if(input.isConnected)loadDashboard(true).catch(e=>toast(e.message))});
   input.oninput=()=>{++revision;set(input.value);page=0;search()};
 }
 async function optimistic(o,status){
-  if(o.pending)return;
-  const old=o.status;o.status=status;o.pending=true;render();
+  o=D.orders.find(row=>row.no===o.no);
+  if(!o||o.pending||mutations)return;
+  const old=o.status;
+  const card=document.querySelector('[data-order="'+o.no+'"]');
+  ++revision;++mutations;o.status=status;o.pending=true;
+  if(card){
+    card.setAttribute('aria-busy','true');
+    card.querySelector('.pm-stage').textContent=status+' …';
+    card.querySelectorAll('button').forEach(b=>b.disabled=true);
+  }
   try{await api('/saas/order/'+o.no,{status});toast('Order #'+o.no+' · '+status)}
   catch(e){o.status=old;toast(e.message)}
-  finally{delete o.pending;if(stage==='dashboard')render()}
+  finally{
+    --mutations;delete o.pending;
+    if(card?.isConnected){delete card.dataset.signature;refreshRows?.()}
+  }
 }
 
 async function act(fn, successText) {
+  if(saving||mutations||tab==='Settings'&&document.querySelector('[data-dirty]'))return toast('Save your changes first.');
   msg = ''; okMsg = '';
   try {
-    await fn();
+    ++revision;++mutations;
+    try{await fn()}finally{--mutations}
     if (successText) okMsg = successText;
     await loadDashboard();
   } catch (x) {
@@ -355,7 +380,9 @@ function renderOnboarding(root) {
   const field = (key, label, ph, type = 'text', val = '') => {
     const l = el('label', label, g);
     const i = el(key==='address'?'textarea':'input', null, l);
-    if(key==='address'){i.maxLength=200;i.autocomplete='street-address';l.style.gridColumn='1/-1'}else i.type = type; i.placeholder = ph; i.value = val || '';
+    if(key==='address'){i.rows=3;i.maxLength=200;i.autocomplete='street-address';l.style.gridColumn='1/-1'}else i.type = type; i.placeholder = ph; i.value = val || '';
+    if(key==='pincode'){i.autocomplete='postal-code';i.inputMode='numeric';i.maxLength=6}
+    if(key==='city')i.autocomplete='address-level2';
     inp[key] = i;
     return i;
   };
@@ -367,7 +394,7 @@ function renderOnboarding(root) {
   field('pincode', 'Pincode', 'e.g. 380009', 'text', s.pincode);
   const addr = field('address', 'Full shop address *', 'Street, shop no., landmark', 'text', s.address);
   addr.parentElement.style.gridColumn = '1 / -1';
-  field('upi', 'UPI ID (optional counter use)', 'e.g. shop@upi', 'text', s.upi);
+  field('upi', 'UPI ID (optional · enables QR checkout)', 'e.g. shop@upi', 'text', s.upi);
   const slugInp = field('slug', 'Unique shop link code *', 'e.g. jain-print-hub', 'text', s.slug);
 
   inp.name.oninput = () => {
@@ -475,7 +502,7 @@ function renderDashTab(v) {
 function renderOrdersTab(v) {
   const top = el('section', null, v);
   const s = el('input', null, top);
-  s.placeholder = 'Search name, phone or order #';
+  s.placeholder = 'Name, phone, order # or UTR';s.setAttribute('aria-label',s.placeholder);
   s.value = q;
   s.style.marginTop = '0';
 
@@ -484,6 +511,7 @@ function renderOrdersTab(v) {
   const todayStartMs = Date.parse(todayStr + 'T00:00:00+05:30');
   const rangeDefs = [
     ['today', 'Today'],
+    ['review','UPI review'],
     ['yesterday', 'Yesterday'],
     ['3d', 'Last 3 Days'],
     ['7d', '1 Week'],
@@ -493,6 +521,7 @@ function renderOrdersTab(v) {
   const inRange = (o, key) => {
     const t = Date.parse(o.at);
     if (!Number.isFinite(t)) return false;
+    if(key==='review')return o.review;
     if (key === 'all') return true;
     if (key === 'today') return istDay(t) === todayStr;
     if (key === 'yesterday') return t >= todayStartMs - 86400000 && t < todayStartMs;
@@ -502,7 +531,17 @@ function renderOrdersTab(v) {
   const safePdfText = str => String(str || '').replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
   const downloadOrdersPdf = async (key, label) => {
     if (!window.PDFLib) { toast('PDF library unavailable. Reload page.'); return; }
-    const filtered = (D.orders || []).filter(o => inRange(o, key)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const filtered=[],seen=new Set(),term=q;
+    repBtn.disabled=true;
+    try{
+      for(let n=0;n<=10000;n++){
+        const result=await api('/saas/dashboard?'+new URLSearchParams({only:'orders',kind:'orders',page:n,period:key,term}));
+        for(const row of result.orders)if(!seen.has(row.no)){seen.add(row.no);filtered.push(row)}
+        if(!result.more)break;
+        if(n===10000)throw Error('Select a shorter date range.');
+      }
+    }catch(e){toast(e.message);return}finally{repBtn.disabled=false}
+    filtered.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
     const { PDFDocument, StandardFonts, rgb } = PDFLib;
     const pdf = await PDFDocument.create();
     const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -572,7 +611,9 @@ function renderOrdersTab(v) {
   filterSel.style.cssText = 'flex:1;min-width:0;font:inherit;font-size:0.86rem;font-weight:700;padding:9px 12px;border-radius:12px;border:1.5px solid var(--green-border);background:var(--green-soft);color:var(--green);cursor:pointer';
   rangeDefs.forEach(([key, label]) => filterSel.add(new Option('Filter: ' + label, key)));
   filterSel.value = orderRange;
-  filterSel.onchange = () => { orderRange = filterSel.value; render(); };
+  filterSel.onchange = () => { orderRange=filterSel.value;page=0;
+    filterSel.disabled=true;list.setAttribute('aria-busy','true');
+    loadDashboard().catch(e=>toast(e.message)).finally(()=>{filterSel.disabled=false;list.removeAttribute('aria-busy')}); };
 
   const repBtn = btn('Generate Report', ctrlRow, () => {
     const dlg = el('dialog', null, document.body, 'pm-menu');
@@ -594,19 +635,25 @@ function renderOrdersTab(v) {
 
   const list = el('div', null, v);
   const drawList = () => {
-    list.textContent = '';
+    const existing=new Map([...list.querySelectorAll('[data-order]')].map(c=>[c.dataset.order,c]));
+    const next=[];
     const closed = o => ['Delivered', 'Cancelled'].includes(o.status) && (o.paid || o.status === 'Cancelled') ? 1 : 0;
     const rows = (D.orders || [])
       .filter(o => inRange(o, orderRange))
-      .filter(o => (o.name + ' ' + o.phone + ' #' + o.no).toLowerCase().includes(q.toLowerCase()))
+      .filter(o => (o.name + ' ' + o.phone + ' #' + o.no+' '+(o.utr||'')).toLowerCase().includes(q.trim().toLowerCase()))
       .sort((a, b) => closed(a) - closed(b));
     if (!rows.length) {
-      el('section', q ? 'No order matches your search in this range.' : `No orders for ${selLabel}. Choose another date filter above to view older orders.`, list);
+      list.replaceChildren();el('section', q ? 'No order matches your search in this range.' : `No orders for ${selLabel}. Choose another date filter above to view older orders.`, list);
       return;
     }
     rows.slice(0, 100).forEach(o => {
       const done = ['Delivered', 'Cancelled'].includes(o.status);
-      const c = el('div', null, list, 'ord-card');
+      const sig=JSON.stringify([o,done||o.manual?[]:o.items?.map(i=>Date.now()>=(i.uploadedAt||Date.parse(o.at))+900000)]);
+      const cached=existing.get(String(o.no));
+      if(cached?.dataset.signature===sig){next.push(cached);return}
+      const c=el('div',null,null,'ord-card');next.push(c);
+      c.dataset.order=o.no;c.dataset.signature=sig;
+      if(o.review)c.classList.add('pm-review');
       const hd = el('div', null, c, 'ord-head');
       const left = el('div', null, hd);
       el('div', `#${o.no} • ${o.name}${o.manual?' · Counter':''}`, left, 'ord-cust');
@@ -618,7 +665,8 @@ function renderOrdersTab(v) {
       const methodLabel=paymentName(o.payment_method)+' • ';
       const payCls = o.paid ? 'paid' : o.utr ? 'utr' : 'unpaid';
       const payTxt = methodLabel + (o.paid ? 'Payment received' : o.utr ? `Submitted UTR: ${o.utr}` : 'Not paid');
-      el('span', payTxt, right, 'badge ' + payCls);
+      el('span', o.review?methodLabel+(o.payment_method==='upi'?'Needs review':'Awaiting gateway'):payTxt, right, 'badge ' + payCls);
+      if(o.review)el('div','UTR  '+o.utr,c,'pm-reference');
 
       (o.items || []).forEach(i => {
         const ir = el('div', null, c, 'ord-item');
@@ -644,7 +692,7 @@ function renderOrdersTab(v) {
       });
 
       const foot = el('div', null, c, 'row');
-      el('small', `Status: ${o.status}`, foot).style.fontWeight = '700';
+      el('small',o.status,foot,'pm-stage');
       const btns = el('div', null, foot);
       btns.style.display = 'flex'; btns.style.gap = '6px'; btns.style.flexWrap = 'wrap';
       if(done&&o.paid){
@@ -673,14 +721,18 @@ function renderOrdersTab(v) {
               try{const {state}=await api('/saas/reconcile/'+o.no,{});toast('Gateway status · '+state);await loadDashboard()}
               catch(e){toast(e.message)}finally{verify.disabled=false}
             },'pri');
-          }else btn('Receive payment',btns,()=>collect(o),'pri');
+          }else btn(o.review?'Review UPI':'Receive payment',btns,()=>collect(o),'pri');
         }
         if(!done&&!(online&&o.checkout_started))btn('Cancel',btns,()=>{
           if(confirm('Cancel order #'+o.no+'?'))act(()=>api('/saas/order/'+o.no,{status:'Cancelled'}),'Order cancelled.');
         });
       }
     });
+    const keep=new Set(next);
+    for(const child of [...list.children])if(!keep.has(child))child.remove();
+    next.forEach((card,i)=>{if(list.children[i]!==card)list.insertBefore(card,list.children[i]||null)});
   };
+  refreshRows=()=>{if(!list.isConnected)return false;drawList();return true};
   searchPage(s,v=>q=v);
   drawList();
 }
@@ -784,7 +836,8 @@ function renderSettingsTab(v) {
   const s = D.shop;
   const payments=el('section',null,v);
   el('h2','Payment setup',payments);
-  el('p',D.gateways?.length?'Configured for '+D.gateways.map(paymentName).join(' and ')+'. Verify a test payment before launch.':'Online checkout is off. Configure a provider using START-HERE.txt.',payments);
+  el('p',D.gateways?.length?'Configured for '+D.gateways.map(paymentName).join(' and ')+'. Verify a test payment before launch.':'Hosted checkout is off. Configure a provider using START-HERE.txt.',payments);
+  el('p',s.upi?'Direct UPI is on. Confirm each credit in your bank before issuing a receipt.':'Add a UPI ID below to enable direct QR payments.',payments);
   el('small','Shop UUID · '+s.id,payments);
   const prof = el('section', null, v);
   el('h2', 'Shop profile & pricing', prof);
@@ -794,8 +847,10 @@ function renderSettingsTab(v) {
     const key=k;
     const l = el('label', label, g);
     const i = el(key==='address'?'textarea':'input', null, l);
-    if(key==='address'){i.maxLength=200;i.autocomplete='street-address';l.style.gridColumn='1/-1'}else i.type = type; i.value = val ?? '';
-    i.oninput=()=>{i.dataset.dirty='1';okMsg=''};inp[k] = i;
+    if(key==='address'){i.rows=3;i.maxLength=200;i.autocomplete='street-address';l.style.gridColumn='1/-1'}else i.type = type; i.value = val ?? '';
+    if(key==='pincode'){i.autocomplete='postal-code';i.inputMode='numeric';i.maxLength=6}
+    if(key==='city')i.autocomplete='address-level2';
+    i.oninput=()=>{i.dataset.dirty='1';okMsg='';feedback.textContent='Unsaved changes'};inp[k] = i;
   };
   addInp('name', 'Store name', s.name);
   addInp('owner_name', 'Owner name', s.owner_name);
@@ -819,32 +874,44 @@ function renderSettingsTab(v) {
   addInp('pvcPrice', 'PVC card price (₹/card)', svcsCur.pvcPrice ?? 60, 'number');
   addInp('budget', 'Monthly budget (₹)', s.budget, 'number');
 
-  const save = btn('Save Shop Settings', prof, () => act(() => api('/saas/settings', {
-    name: inp.name.value,
-    owner_name: inp.owner_name.value,
-    owner_age: inp.owner_age.value?Number(inp.owner_age.value):undefined,
-    phone: inp.phone.value,
-    address: inp.address.value,
-    city: inp.city.value,
-    pincode: inp.pincode.value,
-    upi: inp.upi.value,
-    bwS: Number(inp.bwS.value),
-    bwD: Number(inp.bwD.value),
-    coS: Number(inp.coS.value),
-    coD: Number(inp.coD.value),
-    staple: Number(inp.staple.value),
-    spiral: Number(inp.spiral.value),
-    budget: Number(inp.budget.value),
-    services: {
-      ...svcsCur,
-      a3Mult: Number(inp.a3Mult.value) || 2,
-      a2Mult: Number(inp.a2Mult.value) || 4,
-      a1Mult: Number(inp.a1Mult.value) || 8,
-      passportPrice: Number(inp.passportPrice.value),
-      pvcPrice: Number(inp.pvcPrice.value)
+  const feedback=el('div','',prof,'pm-feedback');feedback.setAttribute('role','status');
+  const controls=[];
+  async function persist(body,button){
+    saving=true;++revision;
+    controls.forEach(b=>b.disabled=true);
+    button.setAttribute('aria-busy','true');
+    try{
+      const result=await api('/saas/settings',body);
+      if(D?.shop?.id===s.id)Object.assign(s,result.shop);
+      const title=document.querySelector('.saas-topbar-sub');
+      if(title)title.textContent=s.name+' • '+(s.city||'Digital Printing');
+    }finally{
+      saving=false;controls.forEach(b=>b.disabled=false);
+      button.removeAttribute('aria-busy');
     }
-  }), 'Shop settings & prices saved!'), 'pri');
-  save.style.marginTop = '14px';
+  }
+  const save=btn('Save Shop Settings',prof,async()=>{
+    const changed=Object.entries(inp).filter(([,i])=>i.dataset.dirty);
+    if(!changed.length){feedback.textContent='No changes to save';return}
+    const patch={},snapshot=new Map();
+    for(const [key,i] of changed){
+      snapshot.set(i,i.value);
+      if(i.type==='number'&&(!i.value||Number(i.value)<0||key.endsWith('Mult')&&Number(i.value)<=0)){
+        feedback.textContent='Enter a valid number.';i.focus();return;
+      }
+      const target=['a3Mult','a2Mult','a1Mult','passportPrice','pvcPrice'].includes(key)?(patch.services??={}):patch;
+      target[key]=i.type==='number'?Number(i.value):i.value.trim();
+    }
+    feedback.textContent='Saving changes…';save.textContent='Saving…';
+    try{
+      await persist(patch,save);
+      for(const [input,value] of snapshot)if(input.value===value)delete input.dataset.dirty;
+      feedback.textContent=prof.querySelector('[data-dirty]')?'Saved · More changes to save':'✓ Settings saved';
+      if(patch.upi!==undefined)payments.querySelectorAll('p')[1].textContent=s.upi?'Direct UPI is on. Check bank credits before confirming.':'Direct UPI is off.';
+    }catch(e){feedback.textContent=e.message;toast(e.message)}
+    finally{save.textContent='Save Shop Settings'}
+  },'pri pm-save');
+  controls.push(save);
 
   // Persistent Enable / Disable Services card
   const svcCard = el('section', null, v);
@@ -862,10 +929,17 @@ function renderSettingsTab(v) {
     row.style.flexWrap = 'nowrap';
     const lbl = el('strong', label, row);
     lbl.style.flex = '1';
-    const tg = btn(svcState[key] ? 'Enabled' : 'Disabled', row, () => {
-      svcState[key] = !svcState[key];
-      act(() => api('/saas/settings', { services: svcState }), `${label} ${svcState[key] ? 'enabled' : 'disabled'}!`);
-    }, svcState[key] ? 'pri' : 'btn-outline-green');
+    const paintToggle=()=>{
+      tg.textContent=svcState[key]?'Enabled':'Disabled';
+      tg.className=svcState[key]?'pri':'btn-outline-green';
+      tg.setAttribute('aria-checked',String(svcState[key]));
+    };
+    const tg=btn('',row,async()=>{
+      svcState[key]=!svcState[key];paintToggle();
+      try{await persist({services:{[key]:svcState[key]}},tg);toast(label+' · '+tg.textContent)}
+      catch(e){svcState[key]=!svcState[key];paintToggle();toast(e.message)}
+    });
+    controls.push(tg);tg.setAttribute('role','switch');tg.setAttribute('aria-label',label);paintToggle();
     tg.style.padding = '7px 14px';
     tg.style.fontSize = '0.82rem';
   });
@@ -930,6 +1004,7 @@ function renderDashboard(root) {
   el('div', `${s.name || 'Printman'} • ${s.city || 'Digital Printing'}`, tl, 'saas-topbar-sub');
   const topActions = el('div', null, top);
   topActions.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0';
+  commandHint(topActions,menu,(D.role==='owner'?['Orders','Customers','Settings']:['Orders']).map(k=>[k,()=>changeTab(k)]));
   btn('↻ Refresh', topActions, () => act(async () => {}, ''), 'pill-ghost');
   btn('Logout', topActions, () => signOut(true), 'pill-ghost');
   const content = el('div', null, wrap, 'saas-content');
@@ -937,6 +1012,9 @@ function renderDashboard(root) {
   if (okMsg) el('div', okMsg, content, 'saas-demo-box');
 
   if(['Dashboard','Orders'].includes(tab))counterTools(content);
+  if(D.reviews&&['Dashboard','Orders'].includes(tab)){
+    btn('UPI review · '+D.reviews+' pending  →',content,()=>{orderRange='review';changeTab('Orders')},'pm-review-link');
+  }
   if (tab === 'Dashboard') renderDashTab(content);
   else if (tab === 'Orders') renderOrdersTab(content);
   else if (tab === 'Customers') renderCustomersTab(content);
@@ -945,7 +1023,11 @@ function renderDashboard(root) {
 
   if(['Customers','Orders','Settings'].includes(tab)&&(page||D.more)){
     const row=el('div',null,content,'row');
-    const go=n=>{page=n;loadDashboard().catch(e=>toast(e.message))};
+    const go=n=>{
+      if(saving||mutations||document.querySelector('[data-dirty]'))return toast('Save changes first.');
+      const previous=page;page=n;
+      loadDashboard().catch(e=>{page=previous;toast(e.message)});
+    };
     if(page)btn('Previous',row,()=>go(page-1));
     el('span','Page '+(page+1),row);
     if(D.more)btn('Next',row,()=>go(page+1));
@@ -975,9 +1057,9 @@ function startPoll() {
   clearInterval(pollTimer);
   pollTimer = setInterval(() => {
     if (!document.querySelector('dialog[open]')&&stage === 'dashboard' && ['Dashboard', 'Orders'].includes(tab) && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
-      if(!document.hidden)loadDashboard(false,true).catch(() => {});
+      if(!document.hidden&&!mutations&&!saving)loadDashboard(false,true).catch(() => {});
     }
-  }, 15000);
+  }, 8000);
 }
 
 // Auto-restore session if token exists

@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const SHOP_SLUG = new URLSearchParams(location.search).get('shop') || '';
 let S = { slug: SHOP_SLUG, shop: 'Print Store', upi: '', bwS: 3, bwD: 5, coS: 10, coD: 18, staple: 5, spiral: 40 };
-let items = [], view = 'home', editIdx = 0, ctrl = null, msg = '', who = { name: '', phone: '' }, payMethod = 'counter', wasUnpaid = false, showPaidDone = false, pgDeadline = 0, sending = false, timer = null;
+let items = [], view = 'home', editIdx = 0, ctrl = null, msg = '', who = { name: '', phone: '' }, payMethod = 'counter', wasUnpaid = false, showPaidDone = false, sending = false, timer = null;
 
 const el = (tag, text, parent, cls) => {
   const e = document.createElement(tag);
@@ -238,6 +238,7 @@ function renderHome(root) {
   const hero = el('div', null, root, 'hero');
   const top = el('div', null, hero, 'hero-top');
   language(top);
+  commandHint(top,quick,[['Upload files',()=>{if(ready&&S.services?.docs!==false)$('pick').click()}],['Quick actions',quick]]);
   const shareB = el('button', null, top, 'icon-btn');
   shareB.type = 'button';
   shareB.setAttribute('aria-label', 'Share shop link');
@@ -602,6 +603,11 @@ function renderCheckout(root, bar) {
   pm.style.animationDelay = '110ms';
   el('h2', 'Choose payment method', pm);
   const pTiles = el('div', null, pm, 'tiles');
+  pTiles.classList.add('pm-methods');
+  const hint=el('small',null,pm,'pm-hint');
+  const describe=()=>hint.textContent=payMethod==='counter'?translate('Cash / QR on pickup'):
+    payMethod==='upi'?'Scan the QR and send your UTR for shop review.':'Your payment provider will confirm the payment.';
+  describe();
   const methods = [];
   if(S.upi)methods.push(['upi',ICO.upi,'UPI Online','GPay, PhonePe, Paytm']);
   if(S.razorpay)methods.push(['razorpay',ICO.upi,'Razorpay','UPI, cards & more']);
@@ -614,9 +620,17 @@ function renderCheckout(root, bar) {
     const tx = el('span', null, b, 'tile-text');
     el('b', label, tx);
     el('small', sub, tx);
-    b.onclick = () => { payMethod = val; draw(); };
+    b.setAttribute('aria-pressed',String(payMethod===val));
+    b.onclick=()=>{
+      if(sending||payMethod===val)return;
+      payMethod=val;describe();
+      for(const t of pTiles.children){
+        t.classList.toggle('on',t===b);t.setAttribute('aria-pressed',String(t===b));
+      }
+      meta.lastElementChild.textContent=val==='counter'?translate('Pay at Counter'):paymentName(val);
+      place.lastElementChild.textContent=translate(val==='counter'?'Place Order ▸':'Proceed to Pay ▸');
+    };
   });
-  if(payMethod!=='counter')el('small','Choose an available UPI app such as Google Pay, PhonePe or Paytm in secure checkout.',pm);
   // Fixed checkout bottom bar
   bar.hidden = false;
   const meta = el('div', null, bar, 'bar-checkout-meta');
@@ -635,9 +649,9 @@ function renderCheckout(root, bar) {
     if(items.some(i=>i.expiresAt<=Date.now()))return toast('File expired. Remove it and upload again.');
     sending = true;
     msg = '';
-    draw();
+    place.disabled=true;place.lastElementChild.textContent='Placing…';$('app').inert=true;
     try {
-      const { key } = await api('/orders', {
+      const { key,no } = await api('/orders', {
         ...who,
         shop: SHOP_SLUG || S.slug,
         paymentMethod: payMethod,
@@ -648,9 +662,16 @@ function renderCheckout(root, bar) {
       wasUnpaid = payMethod !== 'counter';
       showPaidDone = false;
       history.replaceState({},'',location.pathname+location.search+'#'+key);
-      $('app').inert=false;$('bar').hidden=true;$('app').textContent='Loading order…';
+      $('app').inert=false;$('bar').hidden=true;$('app').classList.remove('pm-steady');
+      $('app').innerHTML='<div class="pm-skeleton" role="status" aria-label="Loading order"><i></i><i></i><i></i></div>';
       view = 'done';
       sending = false;
+      if(payMethod==='counter'){
+        const initial=api('/track/'+key).catch(()=>null);
+        await placed(no);
+        if(location.hash.slice(1)!==key)return;
+        return track(initial);
+      }
       return track();
     } catch (x) {
       msg = x.message;toast(msg);
@@ -672,9 +693,40 @@ function paint() {
   if(!ready)a.querySelectorAll('.svc-card button').forEach(b=>b.disabled=true);
 }
 
+// This local player only supports the two stroked shapes and trim paths in order-motion.
+let placing=false;
+async function placed(no){
+  const root=$('app');placing=true;
+  root.replaceChildren();window.scrollTo(0,0);
+  const card=el('section',null,root,'pm-placed');card.setAttribute('role','status');
+  try{
+    const data=JSON.parse($('order-motion').textContent);
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 '+data.w+' '+data.h);card.append(svg);
+    const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches||!svg.animate;
+    for(const {shapes:[shape,stroke,trim]} of data.layers){
+      const path=document.createElementNS(svg.namespaceURI,'path');
+      const d=shape.ty==='el'?'M48 9a39 39 0 1 1 0 78a39 39 0 1 1 0 -78':'M'+shape.ks.k.v.join(' L');
+      for(const [k,v] of Object.entries({d,fill:'none',stroke:'var(--green)','stroke-width':stroke.w.k,'stroke-linecap':'round','stroke-linejoin':'round',pathLength:100}))path.setAttribute(k,v);
+      svg.append(path);
+      const [a,b]=trim.e.k;
+      if(!reduce){
+        path.style.strokeDasharray='100';
+        path.animate([{strokeDashoffset:'100'},{strokeDashoffset:'0'}],{delay:a.t*1000/data.fr,duration:(b.t-a.t)*1000/data.fr,easing:'cubic-bezier(.2,.65,.3,1)',fill:'both'});
+      }
+    }
+    el('h1','Order placed',card);el('p','#'+no+' · '+translate('Pay at Counter'),card);
+    if(!reduce){
+      await new Promise(resolve=>setTimeout(resolve,data.op*1000/data.fr));
+      if(card.isConnected)card.animate([{opacity:1},{opacity:.25,transform:'translateY(-6px)'}],{duration:190});
+      await new Promise(resolve=>setTimeout(resolve,190));
+    }
+  }catch{/* Animation failure must never block an accepted order. */}
+  finally{placing=false}
+}
 let tracked='',trackSeq=0,lastGatewayCheck=0;
-async function track() {
-  if(gatewayOpen)return;const seq=++trackSeq;
+async function track(prefetch) {
+  if(gatewayOpen||placing)return;const seq=++trackSeq;
   clearTimeout(timer);
   if(document.hidden){timer=setTimeout(track,8000);return}
   const k = location.hash.slice(1);
@@ -682,7 +734,7 @@ async function track() {
   if(!k)return;
   if(!/^[a-f0-9-]{36}$/i.test(k)){location.replace(location.pathname+location.search);return}
   try {
-    const o = await api('/track/' + encodeURIComponent(k));
+    const o = (prefetch?.then?await prefetch:null)||await api('/track/' + encodeURIComponent(k));
     if(seq!==trackSeq||location.hash.slice(1)!==k||gatewayOpen)return;
     if(['cashfree','razorpay'].includes(o.payment_method)&&o.checkoutStarted&&!o.paid&&o.status!=='Cancelled'&&!o.expired&&Date.now()-lastGatewayCheck>30000){
       lastGatewayCheck=Date.now();
@@ -701,7 +753,7 @@ async function track() {
     if (o.shop) S.shop = o.shop;
     if (o.upi !== undefined) S.upi = o.upi;
     const payAmt = Number(o.pay_amount || o.total).toFixed(2);
-    const isUpi = o.payment_method === 'upi' && !!S.upi;
+    const isUpi = o.payment_method === 'upi';
 
     // Trigger celebration confirmation when payment flips from unpaid → paid
     if (o.paid && wasUnpaid) {
@@ -711,7 +763,7 @@ async function track() {
       wasUnpaid = true;
     }
 
-    if (o.paid||o.expired||o.status==='Cancelled'||document.activeElement?.id !== 'utr') {
+    if (o.paid||(o.expired&&!o.utr)||o.status==='Cancelled'||document.activeElement?.id !== 'utr') {
       tracked=signature;
       const a = $('app');
       a.textContent = '';
@@ -743,119 +795,45 @@ async function track() {
       const s = el('section', null, pad, 'enter');
       const waitingUpi = isUpi && !o.paid && o.status !== 'Cancelled';
 
-      if(o.expired&&!o.paid&&o.status==='New'&&!['cashfree','razorpay'].includes(o.payment_method)){
+      if(o.expired&&!o.paid&&!o.utr&&o.status==='New'&&!['cashfree','razorpay'].includes(o.payment_method)){
         el('h2','Order #'+o.no+' · Upload expired',s);
         el('p','Contact the shop before paying or uploading again.',s);
       }else if(['cashfree','razorpay'].includes(o.payment_method)&&!o.paid&&o.status!=='Cancelled'){
-        el('h2','Order #'+o.no,s);
-        el('p',S.shop+' · ₹'+payAmt,s);
+        s.classList.add('pm-pay');
+        el('strong',paymentName(o.payment_method)+' · Order #'+o.no,s);
+        el('h2','₹'+payAmt,s,'pm-total');
         el('p','If you already paid, wait for confirmation before retrying.',s,'co-note');
-        if(!o.expired){const pay=btn('Pay ₹'+payAmt+' with '+paymentName(o.payment_method),s,()=>payOnline(k,o,pay),'pri')}
+        if(o.utr)el('p','UTR '+o.utr+' shared with the shop. Awaiting provider confirmation.',s,'co-note');
+        if(!o.expired&&!o.utr){const pay=btn('Pay ₹'+payAmt+' with '+paymentName(o.payment_method),s,()=>payOnline(k,o,pay),'pri')}
         if(o.expired)el('p','Upload expired. Ask the shop for help if you were debited.',s);
         paymentControls(s,k,o);
-      }else if (waitingUpi && !o.expired && o.utr) {
-        // Dedicated "Payment Under Review" screen after customer submits 12-digit UTR
-        const rvBadge = el('div', null, s, 'status-pill');
-        rvBadge.style.cssText = 'background:#fff8e1;color:#8c5a00';
-        el('span', null, rvBadge, 'status-dot').style.background = '#f59e0b';
-        el('span', 'Payment Status: In Review', rvBadge);
-
-        el('h2', `Order #${o.no} — Pending Payment Approval`, s).style.marginTop = '4px';
-        el('p', `Your payment of ₹${payAmt} is under review.`, s).style.cssText = 'font-weight:700;color:var(--ink);margin:6px 0';
-        el('div', `UTR submitted: ${o.utr}. Once approved by ${S.shop || 'the merchant'}, your payment status will update here automatically and your receipt will be ready to download.`, s, 'co-note');
-
-        const ts = el('div', null, s, 'track-steps');
-        ['Received', 'Approval', 'Printing', 'Ready'].forEach((label, n) => {
-          el('div', label, ts, 'track-step' + (n <= 1 ? ' done' : ''));
-        });
-
-        el('small', 'Checking for merchant approval automatically…', s).style.cssText = 'display:block;text-align:center;color:var(--muted);margin:10px 0';
-        btn('Refresh Status', s, () => { tracked = ''; track(); }, 'btn-outline-green').style.width = '100%';
-      }else if (waitingUpi && !o.expired) {
-        // Remove underlying card when showing Printman Scan QR Payment Modal (NO app redirects!)
-        s.remove();
-        const back = el('div', null, a, 'pg-backdrop');
-        const modal = el('div', null, back, 'pg-modal');
-
-        const head = el('div', null, modal, 'pg-head');
-        const htop = el('div', null, head, 'pg-head-top');
-        const brandPill = el('span', null, htop);
-        brandPill.style.cssText = 'background:#fff;border-radius:10px;padding:4px 10px;display:inline-flex;align-items:center';
-        const logoImg = el('img', null, brandPill, 'pm-logo');
-        logoImg.src = '/logo.png';
-        logoImg.alt = 'Printman';
-        logoImg.style.cssText = 'height:24px;display:block';
-        el('span', 'Order #' + o.no, htop, 'pg-shop');
-        el('div', S.shop || 'Print Store', head, 'pg-shop');
-        const ar = el('div', null, head, 'pg-amt-row');
-        el('div', '₹' + payAmt, ar, 'pg-amt');
-        btn('Pay at counter', ar, () => {
-          back.remove();
-          const fc = el('section', null, pad, 'enter');
-          el('h2', `Order #${o.no} — Pay at counter`, fc);
-          el('p', `Your order has been successfully placed to ${S.shop || 'the shop'}. Please pay ₹${payAmt} at the counter.`, fc);
-          btn('Pay by UPI QR instead', fc, () => { tracked = ''; track(); }, 'btn-outline-green').style.width = '100%';
-        }, 'pill-ghost');
-
-        const body = el('div', null, modal, 'pg-body');
-
-        // Lottie Order Placed Animation
-        const lotWrap = el('div', null, body);
-        lotWrap.style.cssText = 'text-align:center;margin-bottom:10px';
-        const lot = el('iframe', null, lotWrap);
-        lot.src = 'https://lottie.host/embed/b88f6cc1-c9fd-453e-9c1a-00d6a84fd2e2/dAsXTmWQSG.json';
-        lot.title = 'Order placed';
-        lot.style.cssText = 'width:110px;height:110px;border:0;margin:0 auto;display:block;pointer-events:none';
-        el('div', `Order successfully placed to ${S.shop || 'the shop'}!`, lotWrap).style.cssText = 'font-size:0.9rem;font-weight:800;color:var(--green);margin-top:2px';
-        el('small', 'Scan the QR or copy the UPI ID below to complete payment (no redirect).', lotWrap).style.color = 'var(--muted)';
-
-        if (o.upiQr) {
-          const qw = el('div', null, body, 'pg-qr-wrap');
-          qw.style.marginTop = '10px';
-          const im = el('img', null, qw);
-          im.src = o.upiQr;
-          im.alt = 'Scan UPI QR';
-          el('small', 'Scan with GPay, PhonePe, Paytm or any UPI app.', qw);
-          const dlQr = btn('Save QR Image', qw, () => {
-            const dl = document.createElement('a');
-            dl.href = o.upiQr;
-            dl.download = `printman-order-${o.no}-qr.png`;
-            dl.click();
-          }, 'btn-outline-green');
-          dlQr.style.cssText = 'display:block;margin:8px auto 0;padding:6px 14px;font-size:0.78rem';
+      }else if(waitingUpi){
+        s.classList.add('pm-pay');
+        el('strong','UPI · Order #'+o.no,s);
+        el('h2','₹'+payAmt,s,'pm-total');
+        if(o.utr){
+          el('h3','Payment under review',s);
+          el('p','UTR '+o.utr+' sent to '+S.shop+'. Your receipt will appear here after bank credit is confirmed. Please do not pay again.',s,'co-note');
+          el('p',o.expired?'File expired. Contact the shop about your payment.':'Order status · '+o.status+' · Updates automatically',s);
+          const refresh=btn('Refresh status',s,async()=>{
+            refresh.disabled=true;
+            try{await track()}finally{refresh.disabled=false}
+          },'btn-outline-green');
+          const edit=btn('Correct UTR',s,()=>{edit.remove();paymentControls(s,k,o);$('utr').focus()});
+        }else{
+          if(!o.upi){tracked='';el('p','UPI details unavailable. Reconnecting…',s);timer=setTimeout(track,5000);return}
+          el('h3','Scan and pay',s);
+          if(o.upiQr){
+            const qr=el('img',null,s,'pm-scan');
+            qr.width=qr.height=216;qr.alt='Scan with a UPI app to pay ₹'+payAmt;qr.src=o.upiQr;
+          }
+          el('b',o.upi,s);
+          btn('Copy UPI ID',s,async()=>{
+            try{await navigator.clipboard.writeText(o.upi);toast('UPI ID copied')}
+            catch{toast('Select the UPI ID above to copy it.')}
+          },'btn-outline-green');
+          paymentControls(s,k,o);
         }
-
-        // Copy UPI ID & Exact Amount box (NO app redirects!)
-        const copyBox = el('div', null, body);
-        copyBox.style.cssText = 'background:#f4f8f3;border:1.5px solid #c5e3bf;border-radius:14px;padding:12px;margin:10px 0';
-        const vpaRow = el('div', null, copyBox, 'row');
-        vpaRow.style.cssText = 'margin-top:0;flex-wrap:nowrap;gap:8px';
-        const vpaCode = el('code', S.upi, vpaRow);
-        vpaCode.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:0.82rem;font-weight:700';
-        const copyVpa = btn('Copy UPI ID', vpaRow, async () => {
-          try {
-            await navigator.clipboard.writeText(S.upi);
-            copyVpa.textContent = 'Copied! ✓';
-            toast('UPI ID copied!');
-            setTimeout(() => { copyVpa.textContent = 'Copy UPI ID'; }, 2000);
-          } catch { toast('Select the UPI ID to copy it.'); }
-        }, 'pri');
-        copyVpa.style.cssText = 'padding:8px 12px;font-size:0.78rem;white-space:nowrap';
-
-        const amtRow = el('div', null, copyBox, 'row');
-        amtRow.style.cssText = 'margin-top:8px;flex-wrap:nowrap;gap:8px;align-items:center';
-        el('small', `Exact amount: ₹${payAmt}`, amtRow).style.cssText = 'flex:1;font-weight:700;color:var(--ink)';
-        const copyAmt = btn('Copy Amount', amtRow, async () => {
-          try {
-            await navigator.clipboard.writeText(payAmt);
-            copyAmt.textContent = 'Copied! ✓';
-            setTimeout(() => { copyAmt.textContent = 'Copy Amount'; }, 2000);
-          } catch {}
-        }, 'btn-outline-green');
-        copyAmt.style.cssText = 'padding:5px 10px;font-size:0.75rem;white-space:nowrap';
-
-        paymentControls(body, k, o);
-        el('div', 'After submitting UTR, your payment enters review until approved by the merchant.', modal, 'pg-foot');
       } else {
         const sp = el('div', null, s, 'status-pill');
         el('span', null, sp, 'status-dot');
@@ -879,6 +857,7 @@ async function track() {
         }
       }
 
+      if(!waitingUpi&&o.status!=='Cancelled'&&S.slug&&S.slug===SHOP_SLUG)pickup(pad);
       btn('Start new order', pad, () => { location.href = SHOP_SLUG ? '/?shop=' + encodeURIComponent(SHOP_SLUG) : '/'; }, 'btn-outline-green').style.width = '100%';
     }
     timer = setTimeout(track, (!o.paid && isUpi) ? 3500 : 10000);

@@ -17,6 +17,14 @@ test('repeatable migration, customer totals, tenant pagination, expiry and rollb
     from shops cross join generate_series(1,27) where slug='abc';
     insert into storage.objects values('old','prints',now()-interval '16 minutes'),
     ('new','prints',now()-interval '14 minutes'),('other','another',now()-interval '1 day');`);
+  await db.exec("update orders set at=now()-interval '4 days',payment_method='upi',submitted_utr='123456789012' where no=(select min(no) from orders)");
+  const lookup=async(period,term='',offset=0,slug='abc')=>(await db.query("select pm_orders(id,$1,$2,$3) as data from shops where slug=$4",[term,offset,period,slug])).rows[0].data;
+  assert.equal((await lookup('today','',25)).orders.length,1);
+  assert.equal((await lookup('review')).orders[0].review,true);
+  assert.equal((await lookup('all')).orders[0].utr,'123456789012');
+  assert.equal((await lookup('all','789012')).orders.length,1);
+  assert.equal((await lookup('review','','0','other')).reviews,0);
+  await db.exec("update orders set at=now(),submitted_utr=null,payment_method='counter' where submitted_utr is not null");
   await assert.rejects(db.exec("select pm_shop('duplicate','Three','a@example.org','dummy')"));
   const rows=(await db.query("select slug,pm_stats(id) stats,pm_page(id,'customers','Test',0) customers,pm_page(id,'orders','',25) orders from shops order by slug")).rows;
   assert.equal(rows.length,2);assert.equal(rows[0].stats.pagesMonth,162);
