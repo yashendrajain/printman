@@ -89,7 +89,10 @@ function paymentName(m){
 function renderReceipt(parent,receipt,link){
   const box=el('section',null,parent,'pm-receipt');
   const {seller,lines,no,total,method,date,instrument,reference}=receipt;
-  el('small','PRINTMAN   /   PAYMENT RECEIPT',box);
+  const rLogo=el('img',null,box,'pm-logo');
+  rLogo.src='/logo.png';rLogo.alt='Printman';
+  rLogo.style.cssText='height:34px;display:block;margin-bottom:8px';
+  el('small','PAYMENT RECEIPT',box);
   el('h2',seller.name,box);
   el('div',[seller.address,seller.city,seller.pincode].filter(Boolean).join(', '),box);
   if(seller.phone)el('div','Tel. '+seller.phone,box);

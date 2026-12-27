@@ -625,8 +625,10 @@ function renderQRTab(v) {
   el('p', 'Scan to upload PDF or photos & print directly', standee);
   const im = el('img', null, standee);
   im.src = D.qr; im.alt = 'Shop QR Code';
-  el('div', D.shopUrl, standee, 'qr-url');
-  if (s.address) el('small', [s.address,s.city,s.pincode].filter(Boolean).join(', '), standee).style.display = 'block';
+  if (s.address) {
+    const ad = el('small', [s.address,s.city,s.pincode].filter(Boolean).join(', '), standee);
+    ad.style.cssText = 'display:block;margin-top:12px';
+  }
 
   const info = el('section', null, grid);
   el('h2', 'Your isolated shop link', info);
