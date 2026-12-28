@@ -28,7 +28,7 @@ create table if not exists shops (
   created_at timestamptz not null default now()
 );
 
--- 2. Shopkeeper accounts (NO public signup — created only by Super Admin or SQL)
+-- 2. Shopkeeper accounts (verified email trials or admin provisioning)
 create table if not exists shop_users (
   id uuid primary key default gen_random_uuid(),
   shop_id uuid not null references shops(id) on delete cascade,
@@ -157,7 +157,7 @@ begin
  if coalesce(new.phone,'')='' then return new; end if;
  insert into public.customers(shop_id,name,phone,orders_count,pages_count,total_spent)
  values(new.shop_id,new.name,new.phone,1,
- (select sum((i->>'pages')::int*(i->>'copies')::int) from jsonb_array_elements(new.items) i),new.total)
+ (select coalesce(sum((i->>'pages')::int*(i->>'copies')::int),0) from jsonb_array_elements(new.items) i),new.total)
  on conflict(shop_id,phone) do update set name=excluded.name,
  orders_count=customers.orders_count+1,pages_count=customers.pages_count+excluded.pages_count,
  total_spent=customers.total_spent+excluded.total_spent,last_order_at=now();
@@ -186,7 +186,7 @@ select jsonb_build_object(
  'today',coalesce(sum(total) filter(where paid and paid_at>=current_date),0),
  'inc',coalesce(sum(total) filter(where paid and paid_at>=(select start_at from m)),0),
  'dues',coalesce(sum(total) filter(where not paid),0),
- 'pagesMonth',coalesce((select sum((i->>'pages')::int*(i->>'copies')::int) from live l cross join lateral jsonb_array_elements(l.items) i where l.at>=(select start_at from m)),0),
+ 'pagesMonth',coalesce((select coalesce(sum((i->>'pages')::int*(i->>'copies')::int),0) from live l cross join lateral jsonb_array_elements(l.items) i where l.at>=(select start_at from m)),0),
  'exp',coalesce((select sum(amount) from public.expenses where shop_id=sid and at>=(select start_at from m)),0),
  'repeats',(select count(*) from public.customers where shop_id=sid and orders_count>=2),
  'customers',(select count(*) from public.customers where shop_id=sid),
@@ -197,12 +197,158 @@ $$;
 
 create index if not exists pm_review on public.orders(shop_id,no desc)
  where not paid and payment_method in ('upi','cashfree','razorpay') and submitted_utr is not null and status<>'Cancelled';
+-- Printman Connect. Only new transitions to paid can create a print job.
+alter table public.shops add column if not exists auto_enabled boolean not null default false;
+alter table public.shops add column if not exists device_hash text;
+alter table public.shops add column if not exists pairing_hash text;
+alter table public.shops add column if not exists pairing_until timestamptz;
+alter table public.shops add column if not exists device_seen timestamptz;
+alter table public.shops add column if not exists device_ready boolean default false;
+alter table public.shops add column if not exists device_name text;
+create unique index if not exists pm_device on public.shops(device_hash) where device_hash is not null;
+alter table public.orders add column if not exists auto_state text;
+alter table public.orders add column if not exists auto_ticket uuid;
+alter table public.orders add column if not exists auto_at timestamptz;
+create index if not exists pm_print_waiting on public.orders(shop_id,no) where auto_state in ('queued','preparing','sending');
+-- Subscription migration. Grandfather existing shops once. New shops use the fixed trial window.
+alter table public.shops add column if not exists plan_kind text not null default 'existing';
+alter table public.shops alter column plan_kind set default 'trial';
+alter table public.shops add column if not exists plan_years int;
+alter table public.shops add column if not exists plan_until timestamptz;
+alter table public.shops alter column plan_until set default timestamptz '2026-12-31 00:00:00+05:30';
+alter table public.shops add column if not exists trial_removed_at timestamptz;
+alter table public.shop_users add column if not exists alert_email text;
+alter table public.shop_users add column if not exists first_open timestamptz;
+create table if not exists public.pm_subscriptions(
+ payment_ref text primary key, shop_id uuid not null references public.shops(id),
+ years int not null check(years in (1,2,3)), amount int not null,
+ activated_at timestamptz not null default now(),expires_at timestamptz not null
+);
+alter table public.pm_subscriptions enable row level security;
+revoke all on public.pm_subscriptions from anon,authenticated;
+create or replace function public.pm_activate(sid uuid,term_years int,paid_ref text)
+returns timestamptz language plpgsql set search_path='' as $$
+declare s public.shops; until_at timestamptz; prior public.pm_subscriptions;
+begin
+ if term_years is null or term_years not in (1,2,3) or paid_ref is null or length(trim(paid_ref)) not between 4 and 100 then
+  raise exception 'Invalid term or payment reference'; end if;
+ select * into strict s from public.shops where id=sid for update;
+ select * into prior from public.pm_subscriptions where payment_ref=trim(paid_ref);
+ if found then
+   if prior.shop_id<>sid or prior.years<>term_years then raise exception 'Reference already used';end if;
+   return prior.expires_at;
+ end if;
+ if s.trial_removed_at is not null or not exists(select 1 from public.shop_users where shop_id=sid and role='owner') then
+   raise exception 'Provision an owner first';end if;
+ until_at:=((greatest(now(),case when s.plan_kind='paid' then s.plan_until end) at time zone 'Asia/Kolkata')+make_interval(years=>term_years)) at time zone 'Asia/Kolkata';
+ insert into public.pm_subscriptions(payment_ref,shop_id,years,amount,expires_at)
+ values(trim(paid_ref),sid,term_years,case term_years when 1 then 2500 when 2 then 4500 else 6000 end,until_at);
+ update public.shops set plan_kind='paid',plan_years=term_years,plan_until=until_at where id=sid;
+ return until_at;
+end $$;
+create or replace function public.pm_expire_trials()
+returns integer language plpgsql set search_path='' as $$
+declare n int;
+begin
+ with expired as (
+ update public.shops set active=false,trial_removed_at=now(),device_hash=null,pairing_hash=null,
+  pairing_until=null,auto_enabled=false,device_ready=false,device_seen=null
+ where plan_kind='trial' and plan_until<=now() and trial_removed_at is null returning id)
+ delete from public.shop_users where shop_id in (select id from expired);
+ get diagnostics n=row_count;return n;
+end $$;
+-- No document, file link, phone number or customer data is copied to this outbox.
+create table if not exists public.pm_mail(
+ order_no bigint primary key references public.orders(no) on delete cascade,
+ retry_at timestamptz not null default now(), attempts integer not null default 0,
+ sent_at timestamptz, lease uuid, last_error text
+);
+alter table public.pm_mail enable row level security;
+revoke all on public.pm_mail from public,anon,authenticated;
+grant select,insert,update on public.pm_mail to service_role;
+create index if not exists pm_alert_due on public.pm_mail(retry_at) where sent_at is null and attempts<5;
+create or replace function public.pm_queue_mail() returns trigger language plpgsql set search_path='' as $$
+begin
+ if not new.manual and exists(select 1 from public.shop_users where shop_id=new.shop_id and role='owner' and alert_email is not null) then
+  insert into public.pm_mail(order_no) values(new.no) on conflict do nothing;
+ end if;
+ return new;
+end $$;
+drop trigger if exists pm_new_mail on public.orders;
+create trigger pm_new_mail after insert on public.orders for each row execute function public.pm_queue_mail();
+create or replace function public.pm_take_mail()
+returns table(order_no bigint, recipient text, customer text, shop text, total numeric, lease uuid)
+language sql set search_path='' as $$
+ with work as (
+ select m.order_no,u.alert_email,o.name customer,s.name shop,o.total from public.pm_mail m
+ join public.orders o on o.no=m.order_no join public.shops s on s.id=o.shop_id
+ cross join lateral (select alert_email from public.shop_users where shop_id=s.id and role='owner' and alert_email is not null order by created_at,id limit 1) u
+ where m.retry_at<=now() and m.attempts<5 and m.sent_at is null and s.active
+ and (s.plan_kind='existing' or s.plan_until>now()) and not o.manual and o.status not in ('Cancelled','Delivered')
+ and o.files_until>now() order by m.order_no limit 10 for update of m skip locked)
+ update public.pm_mail m set attempts=attempts+1,lease=gen_random_uuid(),retry_at=now()+interval '90 seconds'
+ from work w where m.order_no=w.order_no returning m.order_no,w.alert_email,w.customer,w.shop,w.total,m.lease
+$$;
+revoke execute on function public.pm_activate(uuid,int,text),public.pm_expire_trials(),public.pm_queue_mail(),public.pm_take_mail() from public,anon,authenticated;
+grant execute on function public.pm_activate(uuid,int,text),public.pm_expire_trials(),public.pm_take_mail() to service_role;
+
+create or replace function public.pm_enqueue() returns trigger language plpgsql set search_path='' as $$
+begin
+ if not old.paid and new.paid and not new.manual and old.status='New'
+   and new.files_until>now() and new.auto_state is null and jsonb_array_length(new.items)>0
+   and exists(select 1 from public.shops where id=new.shop_id and active and (plan_kind='existing' or plan_until>now()) and auto_enabled and device_hash is not null)
+ then
+   new.status:='New';
+   new.auto_state:='queued';
+   new.auto_at:=now();
+ end if;
+ return new;
+end $$;
+drop trigger if exists pm_auto_paid on public.orders;
+create trigger pm_auto_paid before update of paid on public.orders for each row execute function public.pm_enqueue();
+
+create or replace function public.pm_connect(digest_in text,action_in text,ticket_in uuid,ready_in boolean)
+returns jsonb language plpgsql set search_path='' as $$
+declare s public.shops; j public.orders; token uuid;
+begin
+ select * into s from public.shops where device_hash=digest_in and active and (plan_kind='existing' or plan_until>now()) for update;
+ if not found then return null; end if;
+ if action_in='poll' then
+   if s.device_seen is null or s.device_seen<now()-interval '25 seconds' or s.device_ready is distinct from ready_in then
+     update public.shops set device_seen=now(),device_ready=ready_in where id=s.id;
+   end if;
+   if not s.auto_enabled or not ready_in then return jsonb_build_object('enabled',s.auto_enabled); end if;
+   select * into j from public.orders where shop_id=s.id and paid and status='New'
+    and files_until>now() and (auto_state='queued' or (auto_state='preparing' and auto_at<now()-interval '2 minutes'))
+    order by no limit 1 for update skip locked;
+   if not found then return '{"enabled":true}'::jsonb; end if;
+   token:=gen_random_uuid();
+   update public.orders set auto_state='preparing',auto_ticket=token,auto_at=now() where no=j.no;
+   return jsonb_build_object('enabled',true,'sid',s.id,'no',j.no,'ticket',token,'items',j.items,'expires',j.files_until);
+ end if;
+ select * into j from public.orders where shop_id=s.id and auto_ticket=ticket_in and paid for update;
+ if not found then return '{"ok":false}'::jsonb; end if;
+ if action_in='start' and s.auto_enabled and j.auto_state='preparing' and j.status='New' and j.files_until>now() then
+   update public.orders set auto_state='sending',status='Printing',auto_at=now() where no=j.no;
+ elsif action_in='submitted' and j.auto_state='sending' then
+   update public.orders set auto_state='submitted',auto_at=now() where no=j.no;
+ elsif action_in='review' and j.auto_state in ('preparing','sending') then
+   update public.orders set auto_state='review',auto_at=now() where no=j.no;
+ elsif action_in='submitted' and j.auto_state='submitted' then
+   return '{"ok":true}'::jsonb;
+ else return '{"ok":false}'::jsonb;
+ end if;
+ return '{"ok":true}'::jsonb;
+end $$;
+revoke execute on function public.pm_enqueue(),public.pm_connect(text,text,uuid,boolean) from public,anon,authenticated;
+grant execute on function public.pm_connect(text,text,uuid,boolean) to service_role;
+
 create or replace function public.pm_orders(sid uuid,term text,skip_rows int,period text)
 returns jsonb language sql stable set search_path='' as $$
  with bounds as (select date_trunc('day',now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata' as midnight),
  page_rows as (
  select no,name,phone,at,status,items,manual,paid,paid_at,total,pay_amount,payment_method,
- gateway_id is not null as checkout_started,coalesce(utr,submitted_utr) as utr,
+ auto_state,auto_at,files_until, gateway_id is not null as checkout_started,coalesce(utr,submitted_utr) as utr,
  (not paid and payment_method in ('upi','cashfree','razorpay') and submitted_utr is not null and status<>'Cancelled') as review
  from public.orders cross join bounds where shop_id=sid
  and (term='' or strpos(lower(concat_ws(' ',name,phone,'#'||no,submitted_utr,utr)),lower(term))>0)
@@ -239,7 +385,9 @@ create or replace function public.pm_shop(code text,title text,login text,pwh te
 language plpgsql set search_path='' as $$
 declare s public.shops;
 begin
- insert into public.shops(slug,name) values(code,title) returning * into s;
+ insert into public.shops(slug,name,plan_kind,plan_until) values(code,title,
+ case when now()<timestamptz '2026-12-31 00:00+05:30' then 'trial' else 'pending' end,
+ timestamptz '2026-12-31 00:00+05:30') returning * into s;
  insert into public.shop_users(shop_id,email,password_hash) values(s.id,login,pwh);
  return s;
 end $$;

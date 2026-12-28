@@ -17,3 +17,8 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
       - run: npm install --prefix "$RUNNER_TEMP/dom" --ignore-scripts jsdom@26.1.0
       - run: NODE_PATH="$RUNNER_TEMP/dom/node_modules" node tests/ui.cjs
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: cd connect && go test ./... && go vet ./...

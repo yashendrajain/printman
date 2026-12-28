@@ -164,6 +164,7 @@ function sizeMult(sz) {
   return 1;
 }
 function cost(i) {
+  if(i.layout==='passport')return Math.round(Number(S.services?.passportPrice??50)*i.copies*100)/100;
   const one = i.color ? S.coS : S.bwS, two = i.color ? S.coD : S.bwD, p = selectedPages(i);
   const mult = sizeMult(i.size);
   return Math.round((((i.duplex ? Math.floor(p / 2) * two + (p % 2) * one : p * one) * mult) + (S[i.bind] || 0)) * i.copies * 100) / 100;
@@ -185,13 +186,7 @@ async function prepare(f) {
     await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
     await d.destroy();return { blob: f, c, thumb: c.toDataURL('image/jpeg', 0.6) };
   }
-  const im = await createImageBitmap(f);
-  const k = Math.min(1, 2500 / Math.max(im.width, im.height));
-  c.width = im.width * k; c.height = im.height * k;
-  const x = c.getContext('2d');
-  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
-  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
-  return { blob, c, thumb: c.toDataURL('image/jpeg', 0.55) };
+  return PhotoTools.photo(f);
 }
 
 async function handleFiles(fileList) {
@@ -205,17 +200,22 @@ async function handleFiles(fileList) {
     if (ctrl.signal.aborted) break;
     $('count').textContent = `${n + 1}/${list.length} files`;
     try {
-      const {blob,c,thumb}=await Promise.race([prepare(f),new Promise((_,reject)=>{
+      const photo=!f.prepared&&f.type!=='application/pdf';
+      const prepared=f.prepared||(photo?await prepare(f):await Promise.race([prepare(f),new Promise((_,reject)=>{
         const stop=()=>reject(Error('File preview timed out or was cancelled.'));
         AbortSignal.any([ctrl.signal,AbortSignal.timeout(25000)]).addEventListener('abort',stop,{once:true});
-      })]);
+      })]));
+      $('load').hidden=false;
+      if(!prepared)continue;
+      const {blob,c,thumb}=prepared;
       if (blob.size > 25e6) throw Error('File is over 25 MB.');
       const u = await api('/upload-url', { shop: SHOP_SLUG || S.slug }, ctrl.signal);
       const r = await fetch(u.url, { method: 'PUT', headers: { 'Content-Type': blob.type }, body: blob, signal: AbortSignal.any([ctrl.signal,AbortSignal.timeout(90000)]) });
       if (!r.ok) throw Error('Upload failed.');
-      const v = await api('/verify', { id: u.id, name: f.name, shop: SHOP_SLUG || S.slug }, ctrl.signal);
-      items=[...items,{ ...v, totalPages: v.pages, pageFrom: 1, pageTo: v.pages, size: 'A4', name: f.name, c, thumb, copies: 1, color: false, duplex: false, land: c.width > c.height, bind: 'none' }];
+      const v = await api('/verify', { id: u.id, name: f.name, layout:f.layout, shop: SHOP_SLUG || S.slug }, ctrl.signal);
+      items=[...items,{ ...v, totalPages: v.pages, pageFrom: 1, pageTo: v.pages, size: 'A4', name: f.name, c, thumb, copies: 1, layout:f.layout, color: f.layout==='passport', duplex: false, land: c.width > c.height, bind: 'none' }];
     } catch (x) {
+      $('load').hidden=false;
       if (!ctrl.signal.aborted) msg = f.name + ': ' + (x.message || 'Could not read this file.');
     }
   }
@@ -238,7 +238,6 @@ function renderHome(root) {
   const hero = el('div', null, root, 'hero');
   const top = el('div', null, hero, 'hero-top');
   language(top);
-
   const shareB = el('button', null, top, 'icon-btn');
   shareB.type = 'button';
   shareB.setAttribute('aria-label', 'Share shop link');
@@ -276,6 +275,16 @@ function renderHome(root) {
   else btn('Unavailable', db, () => toast('Documents printing is currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.docsArt, doc, 'svc-art');
 
+  if(docOn){
+    const idCard=el('div',null,pad,'svc-card active enter pt-id');
+    const body=el('div',null,idCard,'svc-body');
+    el('h2','Aadhaar & PAN',body);
+    el('p','Front and back on one A4 page',body,'pt-help');
+    const actions=el('div',null,body,'pt-tools');
+    for(const kind of ['Aadhaar','PAN'])btn(kind,actions,()=>PhotoTools.builder(kind),kind==='PAN'?'btn-outline-green':'pri');
+    svgEl(ICO.pvcArt,idCard,'svc-art');
+  }
+
   // Passport Photos Card (available by default, toggleable in Settings)
   const ppOn = svcs.passport !== false;
   const pp = el('div', null, pad, 'svc-card ' + (ppOn ? 'active' : 'muted') + ' enter');
@@ -286,8 +295,8 @@ function renderHome(root) {
   const pul = el('ul', null, ppb, 'svc-list');
   el('li', 'Printed on glossy photo paper', pul);
   el('li', `Price starting at ₹${svcs.passportPrice ?? 50}/set`, pul);
-  el('li', 'Paper quality 210 GSM', pul);
-  if (ppOn) btn('Upload Photo', ppb, () => $('pickPhoto').click(), 'pri');
+  el('li', '1–25 photos per A4 sheet', pul);
+  if (ppOn) btn('Upload Photo', ppb, () => PhotoTools.builder('passport'), 'pri');
   else btn('Unavailable', ppb, () => toast('Passport photos are currently disabled by this shop.'), 'btn-outline-green');
   svgEl(ICO.passportArt, pp, 'svc-art');
 
@@ -402,7 +411,7 @@ function renderEdit(root, bar) {
     const selP = selectedPages(i);
     const cc = el('section', null, wrap, 'copies-card');
     const cl = el('div', null, cc);
-    el('div', 'Number of copies', cl, 'copies-title');
+    el('div', i.layout?'Number of sheets':'Number of copies', cl, 'copies-title');
     el('small', `File ${idx + 1} (${selP}${maxP > 1 && selP !== maxP ? ' of ' + maxP : ''} ${selP === 1 ? 'page' : 'pages'})`, cl);
     const st = el('div', null, cc, 'stepper');
     const mB = btn('−', st, () => { if (i.copies > 1) { i.copies--; draw(); } });
@@ -447,6 +456,10 @@ function renderEdit(root, bar) {
     // Options card with icon tiles
     const oc = el('section', null, wrap);
 
+    if(i.layout)el('p','A4 · Portrait · One side · Print at 100%',oc,'pt-help');
+    if(i.layout==='passport'){
+      el('b','₹'+(S.services?.passportPrice??50)+' × '+i.copies+' = ₹'+cost(i),oc);return;
+    }
     el('div', 'Choose print color', oc, 'opt-label');
     const ct = el('div', null, oc, 'tiles');
     [
@@ -462,6 +475,7 @@ function renderEdit(root, bar) {
       b.onclick = () => { i.color = val; draw(); };
     });
 
+    if(i.layout)return;
     el('div', 'Choose print orientation', oc, 'opt-label spaced');
     const ot = el('div', null, oc, 'tiles');
     [

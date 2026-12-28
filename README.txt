@@ -35,7 +35,7 @@ the previous demo records and rotate any previously exposed credentials.
 Existing owners can sign into /admin.html and complete setup. For a first shop,
 POST /api/super/shops from a trusted server with the x-super-key header set to
 ADMIN_PASSWORD and JSON fields email, password, name and slug. Use a unique long
-password and a lowercase URL code. No browser registration is enabled.
+password and a lowercase URL code. Verified browser trials end on 30 December 2026 IST. Read SUBSCRIPTIONS.md.
 Owner manages profile, prices, expenses and manual payments. Staff can operate
 print orders for their assigned shop. Set the role in shop_users as needed.
 Password reset remains a manual administrator workflow. Changing the stored

@@ -175,3 +175,103 @@ test('Cashfree requires a signed event and matching provider capture',async()=>{
   assert.equal((await submit(p.bank_reference)).body.state,'paid');
   assert.equal(order.submitted_utr,null);assert.equal(order.utr,p.bank_reference);
 });
+test('device authentication, owner pairing and short-lived print URLs',async t=>{
+ const prev=global.fetch;t.after(()=>{global.fetch=prev});
+ const code='a'.repeat(64), hash=v=>crypto.createHash('sha256').update(v).digest('hex');
+ const headers={cookie:'__Host-pm='+sign({sid,version:crypto.createHmac('sha256',secret).update('test-hash').digest('base64url'),uid:crypto.randomUUID(),exp:Date.now()+20000})};
+ const id=crypto.randomUUID();
+ let paired;
+ global.fetch=async (url,opts)=>{
+   const u=new URL(url);
+   if(u.pathname.endsWith('/shops')&&opts.method==='PATCH'){
+     const payload=JSON.parse(opts.body);
+     if(payload.pairing_hash)return Response.json([{...shop,...payload}]);
+     assert.equal(u.searchParams.get('pairing_hash'),'eq.'+hash(code));
+     assert.ok(u.searchParams.get('pairing_until').startsWith('gt.'));
+     assert.equal(payload.auto_enabled,false);
+     paired=payload.device_hash;
+     return Response.json([{name:'Test'}]);
+   }
+   if(u.pathname.endsWith('/pm_connect')){
+     const body=JSON.parse(opts.body);
+     assert.equal(body.digest_in,paired);
+     return Response.json({enabled:true,no:1,sid,ticket:crypto.randomUUID(),expires:new Date(Date.now()+60000).toISOString(),
+     items:[{id,name:'secret.pdf',type:'application/pdf',size:'A4',pages:1,copies:1,land:false,color:false,duplex:false,pageFrom:1,pageTo:1}]});
+   }
+   if(u.pathname.endsWith('/object/sign/prints')){
+     const body=JSON.parse(opts.body);assert.deepEqual(body.paths,[sid+'/'+id]);assert.ok(body.expiresIn>0&&body.expiresIn<=60);
+     return Response.json([{path:sid+'/'+id,signedURL:'/object/sign/prints/'+sid+'/'+id+'?token=test'}]);
+   }
+   return prev(url,opts);
+ };
+ role='staff';assert.equal((await request('saas/printer',{action:'code'},headers)).status,403);
+ role='owner';assert.match((await request('saas/printer',{action:'code'},headers)).body.code,/^[a-f0-9]{64}$/);
+ assert.equal((await request('connect/job',{action:'poll'})).status,401);
+ const pair=await request('connect/pair',{code,platform:'darwin'});assert.equal(pair.status,200);
+ assert.equal(hash(pair.body.token),paired);
+ const job=await request('connect/job',{action:'poll',ready:true},{authorization:'Bearer '+pair.body.token});
+ assert.equal(job.status,200);assert.ok(job.body.docs[0].url.includes('/object/sign/prints/'));
+ assert.equal(job.body.docs[0].name,undefined);assert.equal(job.body.sid,undefined);
+});
+test('order email requires cron authentication and sends a single private summary',async t=>{
+  const original=global.fetch;t.after(()=>{global.fetch=original});
+  assert.equal((await request('order-mail',{})).status,401);
+  Object.assign(process.env,{APP_ORIGIN:'https://shop.invalid',RESEND_API_KEY:'test',PRINTMAN_FROM:'alerts@shop.invalid'});
+  let message,record;
+  global.fetch=async(input,opt)=>{
+    const u=new URL(input);
+    if(u.pathname.endsWith('pm_take_mail'))return Response.json([{order_no:72,customer:'Neha',shop:'Print',recipient:'owner@example.org',total:19,lease:key,path:'private.pdf'}]);
+    if(u.hostname==='api.resend.com'){message=JSON.parse(opt.body);return Response.json({id:'test'})}
+    if(u.pathname.endsWith('pm_mail')){record=JSON.parse(opt.body);return new Response(null,{status:204})}
+    throw Error('Unexpected fetch')
+  };
+  const res=await request('order-mail',{},{authorization:'Bearer '+secret});
+  assert.equal(res.status,200);assert.equal(res.body.sent,1);assert.ok(record.sent_at);
+  assert.deepEqual(message.to,['owner@example.org']);assert.match(message.text,/Neha/);assert.doesNotMatch(message.text,/private.pdf/);
+});
+test('expired trial blocks a previously valid session',async t=>{
+  const cookie='__Host-pm='+sign({sid,version:crypto.createHmac('sha256',secret).update('test-hash').digest('base64url'),uid:crypto.randomUUID(),exp:Date.now()+20000});
+  t.after(()=>{delete shop.plan_kind;delete shop.plan_until});
+  Object.assign(shop,{plan_kind:'trial',plan_until:new Date(Date.now()-1000).toISOString()});
+  assert.equal((await request('saas/me',null,{cookie})).status,402);
+});
+test('signup requires a verified Supabase email and stops at the IST deadline',async t=>{
+  const original=global.fetch,clock=Date.now;
+  t.after(()=>{global.fetch=original;Date.now=clock;delete process.env.SUPABASE_ANON_KEY});
+  Date.now=()=>Date.parse('2026-12-28T10:00:00Z');
+  process.env.SUPABASE_ANON_KEY='test';
+  const details={email:'owner@example.org',password:'test-password-99'};
+  let created=0;
+  global.fetch=async(input,opt)=>{
+    const path=new URL(input).pathname;
+    const body=opt.body?JSON.parse(opt.body):{};
+    if(path.endsWith('/otp'))return Response.json({});
+    if(path.endsWith('/verify'))return Response.json({access_token:'token',refresh_token:'test',expires_in:3600,user:{id:key,email:body.token==='123456'?details.email:'wrong@example.org'}});
+    if(path.endsWith('/logout'))return new Response(null,{status:204});
+    if(path.endsWith('/pm_shop')){
+      created++;
+      return Response.json({...shop,plan_kind:'trial',plan_until:'2026-12-31T00:00:00+05:30'});
+    }
+    if(path.endsWith('/shop_users'))return Response.json({id:key,role:'owner',email:details.email,password_hash:'hash',...body});
+    throw Error('Unexpected request');
+  };
+  assert.equal((await request('auth/signup',details)).body.otp,true);
+  assert.equal((await request('auth/signup',{...details,code:'000000'})).status,400);
+  assert.equal(created,0);
+  const result=await request('auth/signup',{...details,code:'123456'});
+  assert.equal(result.status,200);assert.equal(result.body.membership.alertEmail,details.email);
+  Date.now=()=>Date.parse('2026-12-30T18:30:00Z');
+  assert.equal((await request('auth/signup',details)).status,402);assert.equal(created,1);
+});
+test('signed passport service uses shop set price and counts sheets, not portraits',async t=>{
+  shop.services={passportPrice:55};
+  t.after(()=>{delete shop.services});
+  order=null;
+  const token=sign({shopId:sid,id:crypto.randomUUID(),pages:1,type:'application/pdf',layout:'passport',uploadedAt:Date.now()});
+  const body={name:'Test',shop:'test',phone:'9999999999',total:6,paymentMethod:'counter',items:[{copies:2,token,size:'A3',land:true,layout:'card'}]};
+  const submit=()=>request('orders',body,{'idempotency-key':crypto.randomUUID()});
+  assert.equal((await submit()).status,409);
+  body.total=110;
+  assert.equal((await submit()).status,200);
+  const i=order.items[0];assert.deepEqual([i.amount,i.layout,i.size,i.land,i.pages,i.copies,i.color],[110,'passport','A4',false,1,2,true]);
+});

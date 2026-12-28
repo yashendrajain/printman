@@ -1,3 +1,4 @@
+const plans=require('../lib/plans');
 const sales=require('../lib/sales');
 const {bounded,middleware,cached}=require('../lib/runtime');
 const gateway=require('../lib/gateway');
@@ -136,13 +137,15 @@ async function getShopBySlug(slug) {
     const clean = String(slug).trim().toLowerCase();
     const s = ok(await sb.from('shops').select('*').eq('slug', clean).eq('onboarded',true).eq('active', true).neq('slug','demo-print').maybeSingle());
     if (!s) throw bad('Shop not found. Please scan a valid shop QR code.', 404);
+    if(!plans.available(s))throw bad('This shop is no longer accepting orders.',403);
     return s;
   }
-  const s = ok(await sb.from('shops').select('*').eq('active', true).eq('onboarded',true).neq('slug','demo-print').order('created_at', { ascending: true }).limit(1).maybeSingle());
+  const s = ok(await sb.from('shops').select('*').eq('active', true).eq('onboarded',true).neq('slug','demo-print').or('plan_kind.eq.existing,plan_until.gt.'+new Date().toISOString()).order('created_at', { ascending: true }).limit(1).maybeSingle());
   if (!s) {
     // Graceful fallback if no shops exist yet
     throw bad('No shop is active yet. Sign in at /admin.html to set up your shop.', 404);
   }
+  if(!plans.available(s))throw bad('This shop is no longer accepting orders.',403);
   return s;
 }
 
@@ -153,6 +156,7 @@ async function cleanupExpiredFiles(){
 }
 
 function price(p, i, s) {
+  if(i.layout==='passport')return Math.round(publicShop(s).services.passportPrice*i.copies*100)/100;
   const one = i.color ? Number(s.co_s) : Number(s.bw_s);
   const two = i.color ? Number(s.co_d) : Number(s.bw_d);
   const mults = {
@@ -218,7 +222,10 @@ app.post('/api/verify', h(async (q, r) => {
   }
   const uploadedAt=Date.parse(ok(await sb.rpc('pm_uploaded',{path:objectPath})));
   if(!Number.isFinite(uploadedAt)||Date.now()>=uploadedAt+FILE_TTL_MS)throw bad('File expired.',410);
+  const layout=['passport','card'].includes(q.body.layout)?q.body.layout:null;
+  if(layout&&(pages!==1||type!=='application/pdf'))throw bad('Expected a one-page PDF.');
   const token = signToken({
+    layout,
     id,
     shopId: shop.id,
     path: objectPath,
@@ -269,6 +276,11 @@ app.post('/api/orders', h(async (q, r) => {
       bind: ['staple', 'spiral'].includes(i.bind) ? i.bind : 'none',
       copies: i.copies
     };
+    if(f.layout){
+      if(shop.services?.[f.layout==='passport'?'passport':'docs']===false)throw bad('This service is unavailable.');
+      Object.assign(o,{layout:f.layout,size:'A4',land:false,duplex:false,bind:'none'});
+      if(f.layout==='passport')o.color=true;
+    }
     const rawFrom = i.pageFrom !== undefined ? Number(i.pageFrom) : 1;
     const rawTo = i.pageTo !== undefined ? Number(i.pageTo) : f.pages;
     if (!Number.isInteger(rawFrom) || !Number.isInteger(rawTo) || rawFrom < 1 || rawTo > f.pages || rawFrom > rawTo) {
@@ -314,8 +326,9 @@ app.get('/api/track/:k', h(async (q, r) => {
   const pay_amount = Number(o.pay_amount || total);
   let shopName = 'Print Store', upi = '',seller={};
   if (shop_id) {
-    const sh = await sb.from('shops').select('name,upi,address,city,pincode,phone').eq('id', shop_id).maybeSingle();
-    if (sh.data) { seller=sh.data;shopName = sh.data.name || shopName; upi = o.payee ?? sh.data.upi ?? ''; }
+    const sh = await sb.from('shops').select('name,upi,address,city,pincode,phone,active,plan_kind,plan_until').eq('id', shop_id).maybeSingle();
+    if(!o.paid&&!plans.available(sh.data))throw bad('Shop unavailable. Please contact the shop.',403);
+    if (sh.data) { const {active,plan_kind,plan_until,...details}=sh.data;seller=details;shopName = sh.data.name || shopName; upi = o.payee ?? sh.data.upi ?? ''; }
   }
   let upiUrl = '', upiQr = '';
   const expired=!o.manual&&o.items.some(i=>Date.now()>=(i.uploadedAt||Date.parse(o.at))+FILE_TTL_MS);
@@ -329,7 +342,7 @@ app.get('/api/track/:k', h(async (q, r) => {
     checkoutStarted:!!o.gateway_id,utr:paid?utr:o.submitted_utr, shop: shopName, upi, upiUrl, upiQr });
 }));
 
-// ── Shopkeeper Auth (NO public sign-up) ──
+// ── Shopkeeper sign-in ──
 app.post('/api/auth/login', h(async (q, r) => {
   const email = String(q.body?.email || '').trim().toLowerCase();
   const password = String(q.body?.password || '');
@@ -341,6 +354,7 @@ app.post('/api/auth/login', h(async (q, r) => {
     throw bad('Invalid login ID or password.', 401);
   }
   const shop = ok(await sb.from('shops').select('*').eq('id', user.shop_id).single());
+  if(!plans.available({...shop,active:true}))throw bad('This subscription has ended. Contact Printman to purchase a plan.',402);
   if (!shop.active) throw bad('This shop account is suspended. Contact Printman support.', 403);
   // Optional second factor uses pre-provisioned Supabase Auth email accounts.
   if(process.env.REQUIRE_EMAIL_OTP==='true'){
@@ -358,6 +372,14 @@ app.post('/api/auth/login', h(async (q, r) => {
     if(check.error||check.data.user?.email!==email)throw bad('Invalid or expired code.',401);
     await authClient.auth.signOut({scope:'local'});
   }
+  await issue(r,user,shop);
+}));
+async function issue(r,user,shop){
+  if(!plans.available(shop))throw bad('This subscription has ended.',402);
+  if(!user.first_open&&shop.plan_kind==='trial'){
+    const opened=ok(await sb.from('shop_users').update({first_open:new Date().toISOString()}).eq('id',user.id).is('first_open',null).select('first_open').maybeSingle());
+    if(opened)user.first_open=opened.first_open;
+  }
   const token = signToken({
     uid: user.id,
     sid: shop.id,
@@ -366,8 +388,8 @@ app.post('/api/auth/login', h(async (q, r) => {
     exp: Date.now() + SESSION_TTL_MS
   });
   r.cookie('__Host-pm',token,{secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:SESSION_TTL_MS});
-  r.json({ user: { email: user.email, role: user.role }, shop: publicShop(shop) });
-}));
+  r.json({ user: { email: user.email, role: user.role }, shop: publicShop(shop),membership:plans.membership(shop,user) });
+}
 
 app.post('/api/auth/forgot', h(async (q, r) => {
   const email = String(q.body?.email || '').trim().toLowerCase();
@@ -386,12 +408,16 @@ const auth = h(async (q, r, next) => {
   if (!data || !data.sid || !data.exp || data.exp < Date.now()) {
     throw bad('Please sign in again.', 401);
   }
-  const user=ok(await sb.from('shop_users').select('role,email,password_hash,shops!inner(*)').eq('id',data.uid).eq('shop_id',data.sid).maybeSingle());
+  const user=ok(await sb.from('shop_users').select('role,email,password_hash,alert_email,first_open,shops!inner(*)').eq('id',data.uid).eq('shop_id',data.sid).maybeSingle());
+  if(user?.shops&&!plans.available({...user.shops,active:true}))throw bad('Subscription ended. Please choose a plan.',402);
   if(!user?.shops.active||!user.password_hash||!same(data.version,mac(user.password_hash))||user.email==='demo@printman.in'||!['owner','staff'].includes(user.role))throw bad('Access denied.',403);
   if(user.role!=='owner'&&!/^\/api\/saas\/(me|dashboard|receipt\/\d+|file\/[^/]+\/[^/]+|order\/\d+)$/.test(q.path))throw bad('Owner access required.',403);
-  q.auth={...data,role:user.role,shop:user.shops};
+  q.auth={...data,role:user.role,shop:user.shops,membership:plans.membership(user.shops,user)};
   next();
 });
+plans.routes(app,{sb,auth,h,bad,ok,createClient,hashPassword,issue,same});
+const connect=require('../lib/connect');
+connect.routes(app,{auth,sb,h,bad,ok,files,uuid});
 gateway.routes(app,{sb,h,bad,ok,findOrderByKey,auth});
 sales.register(app,{auth,h,sb,ok,bad,uuid,QR});
 app.post('/api/auth/logout',(q,r)=>r.clearCookie('__Host-pm',{secure:true,httpOnly:true,sameSite:'strict',path:'/'}).json({ok:true}));
@@ -399,7 +425,7 @@ app.post('/api/auth/logout',(q,r)=>r.clearCookie('__Host-pm',{secure:true,httpOn
 // ── Multi-tenant SaaS routes (strictly scoped to q.auth.sid) ──
 app.get('/api/saas/me', auth, h(async (q, r) => {
   const shop = q.auth.shop;
-  r.json({ email: q.auth.email, shop: publicShop(shop) });
+  r.json({ membership:q.auth.membership,email: q.auth.email, shop: publicShop(shop) });
 }));
 
 app.post('/api/saas/onboarding', auth, h(async (q, r) => {
@@ -455,21 +481,23 @@ app.get('/api/saas/dashboard', auth, h(async (q, r) => {
   const fetchOrders=()=>sb.rpc('pm_orders',{sid:shop.id,term:kind==='orders'?term:'',skip_rows:kind==='orders'?page*25:0,period}).then(ok);
   if(kind==='orders'&&q.query.only==='orders'){
     const {orders,reviews}=await fetchOrders();
-    return r.json({orders:orders.slice(0,25),reviews,more:orders.length>25,page});
+    return r.json({membership:q.auth.membership,device:connect.device(shop),orders:orders.slice(0,25),reviews,more:orders.length>25,page});
   }
   const [{orders,reviews},customers,expenses,stats]=await Promise.all([fetchOrders(),owner?rows('customers'):[],owner?rows('expenses'):[],owner?sb.rpc('pm_stats',{sid:shop.id}).then(ok):{}]);
   const more=({orders,customers,expenses})[kind].length>25;
   const shopUrl = `${origin}/?shop=${encodeURIComponent(shop.slug)}`;
   const qr = await cached('qr:'+shopUrl,()=>QR.toDataURL(shopUrl, { width: 640, margin: 2, color: { dark: '#1c1c1c', light: '#ffffff' } }));
-  r.json({ reviews,shop: publicShop(shop), orders:orders.slice(0,25), expenses:expenses.slice(0,25), customers:customers.slice(0,25), shopUrl, qr,stats,gateways:['cashfree','razorpay'].filter(m=>gateway.enabled(shop.id,m)),more,page,role:q.auth.role });
+  r.json({ membership:q.auth.membership,device:connect.device(shop),reviews,shop: publicShop(shop), orders:orders.slice(0,25), expenses:expenses.slice(0,25), customers:customers.slice(0,25), shopUrl, qr,stats,gateways:['cashfree','razorpay'].filter(m=>gateway.enabled(shop.id,m)),more,page,role:q.auth.role });
 }));
 
 app.get('/api/saas/file/:no/:id', auth, h(async (q, r) => {
   const no = Number(q.params.no);
   const fileId = q.params.id;
   if (!Number.isInteger(no) || !uuid.test(fileId)) throw bad('Bad file request.');
-  const o = ok(await sb.from('orders').select('no,shop_id,items,at,status,payment_method,paid').eq('no', no).eq('shop_id', q.auth.sid).maybeSingle());
+  const o = ok(await sb.from('orders').select('no,shop_id,items,at,status,payment_method,paid,auto_state,auto_at').eq('no', no).eq('shop_id', q.auth.sid).maybeSingle());
   if (!o) throw bad('Order not found for your shop.', 404);
+  if(q.auth.shop.auto_enabled&&!o.paid&&o.status==='New')throw bad('Confirm payment first.',409);
+  if(printBusy(o))throw bad('AutoPrint is handling this order.',409);
   if(['Delivered','Cancelled'].includes(o.status)||(!o.paid&&gateway.hosted(o.payment_method)))throw bad('File unavailable.',403);
   const item = (o.items || []).find(i => i.id === fileId);
   if (!item) throw bad('File not found in this order.', 404);
@@ -486,10 +514,14 @@ app.get('/api/saas/file/:no/:id', auth, h(async (q, r) => {
   r.json({ url: data.signedUrl });
 }));
 
+function printBusy(o){
+  return ['queued','preparing'].includes(o.auto_state)||o.auto_state==='sending'&&Date.now()-Date.parse(o.auto_at)<300000;
+}
 app.post('/api/saas/order/:no', auth, h(async (q, r) => {
   const no = Number(q.params.no);
   const o = ok(await sb.from('orders').select('*').eq('no', no).eq('shop_id', q.auth.sid).maybeSingle());
   if (!o) throw bad('Order not found.', 404);
+  if(printBusy(o))throw bad('Check AutoPrint before changing this order.',409);
   const { status, paid } = q.body || {};
   if(paid===true&&o.status==='New'&&!o.manual&&o.items?.some(i=>Date.now()>=(i.uploadedAt||Date.parse(o.at))+FILE_TTL_MS))
     throw bad('Upload expired. Check the print job before collecting payment.',409);
@@ -500,6 +532,7 @@ app.post('/api/saas/order/:no', auth, h(async (q, r) => {
   if (status !== undefined) {
     if (!['New', 'Printing', 'Ready', 'Delivered', 'Cancelled'].includes(status)) throw bad('Bad status.');
     if (['Delivered', 'Cancelled'].includes(o.status)) throw bad('This order is closed.');
+    if(q.auth.shop.auto_enabled&&o.status==='New'&&!o.paid&&status!=='Cancelled')throw bad('Confirm payment first.',409);
     if(status==='Delivered'&&!o.paid)throw bad('Receive payment before completing the order.',409);
     if(status==='Cancelled'&&o.paid)throw bad('Paid orders cannot be cancelled here.',409);
     u.status = status;
@@ -518,17 +551,17 @@ app.post('/api/saas/order/:no', auth, h(async (q, r) => {
     u.payment_method=method;
     u.received_by=q.auth.uid;
     u.submitted_utr=null;
-    if(q.body.complete===true||o.manual)u.status='Delivered';
+    if(o.manual||(q.body.complete===true&&!(q.auth.shop.auto_enabled&&o.status==='New')))u.status='Delivered';
     u.paid=true;
     u.paid_at = paid ? new Date().toISOString() : null;
   }
   let change=sb.from('orders').update(u).eq('no',o.no).eq('shop_id',q.auth.sid).eq('paid',o.paid).eq('status',o.status);
   if(paid||status==='Cancelled')change=o.submitted_utr?change.eq('submitted_utr',o.submitted_utr):change.is('submitted_utr',null);
   if(gateway.hosted(o.payment_method)&&(status==='Cancelled'||paid))change=change.is('gateway_id',null);
-  const written=await change.select('no').maybeSingle();
+  const written=await change.select('no,status').maybeSingle();
   if(written.error?.code==='23505')throw bad('This reference was used on another order.',409);
   if(!ok(written))throw bad('Refresh order.',409);
-  if (!o.manual&&['Delivered', 'Cancelled'].includes(u.status)) {
+  if (!o.manual&&['Delivered','Cancelled'].includes(written.data.status)) {
     const paths = (o.items || []).map(i => i.path || `${q.auth.sid}/${i.id}`);
     if(paths.length)try{ok(await files().remove(paths))}catch{console.warn(JSON.stringify({event:'cleanup_retry_scheduled'}))}
   }

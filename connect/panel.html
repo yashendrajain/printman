@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Printman Connect</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box}body{max-width:680px;margin:4vh auto;padding:16px;background:#f6f7f5;color:#1c231d;font:16px/1.5 system-ui}header,section{padding:24px;border-radius:20px;background:white;margin:0 0 16px;border:1px solid #e2eadf}header{background:#fff1b8}h1,h2,p{margin:0 0 12px}h1{letter-spacing:-1.4px}span,a{color:#216914}button,input,select{font:inherit;border-radius:10px;padding:10px;border:1px solid #d2dccf}select,input:not([type=checkbox]){width:100%;background:#fff}label{display:block;margin:12px 0}button{color:white;background:#236d18;font-weight:700;border:none;cursor:pointer;padding:12px 20px}small{color:#49594a}.stop{background:#fff;color:#942e11}strong{color:#93451e}
+</style>
+<header><h1>Print<span>man</span> Connect</h1>
+{{if .Paired}}<b>{{.Name}}</b> · {{.Server}}{{else}}Pair your shop computer to get started.{{end}}
+<p>{{.Message}}</p><a href="/">Refresh status</a></header>
+{{if not .Engine}}<section><strong>{{if .Windows}}Install SumatraPDF from its official site in the default location, then refresh.{{else}}Could not find the system print service.{{end}}</strong></section>{{end}}
+<section><h2>1 · Connect shop</h2>
+<p>Open Printman → Settings → Pair computer. Only use a link from your own shop dashboard.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Private pairing link<input name="link" type="password" autocomplete="off" required placeholder="Paste the link here"></label><button name="action" value="pair">Pair computer</button></form></section>
+<section><h2>2 · Choose printers</h2>
+<small>Set up physical printers in system settings first. Never choose a PDF writer or fax. Unsupported jobs go to manual review.</small>
+<form method="post"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>A4 black and white<select name="bw" required><option value="">Choose printer</option>{{range .Printers}}<option {{if eq . $.BW}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>A4 colour<select name="color"><option value="">Manual review</option>{{range .Printers}}<option {{if eq . $.Color}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>A3 black and white<select name="large"><option value="">Manual review</option>{{range .Printers}}<option {{if eq . $.Large}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Maximum printed pages per order, including copies<input name="limit" type="number" min="1" max="500" value="{{.Limit}}" required></label>
+<label><input name="duplex" type="checkbox" {{if .Duplex}}checked{{end}}> All chosen printers support automatic two-sided printing</label>
+<label><input name="startup" type="checkbox" {{if .Startup}}checked{{end}}> Start in the background when I sign in</label>
+<button name="action" value="save">Save printers</button></form></section>
+<section><h2>3 · Enable AutoPrint</h2>In the shop dashboard, check the connection and enable AutoPrint. You can close this tab. Reopen the app to return here.</section>
+<form method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="stop" name="action" value="stop">Stop Connect</button></form></html>

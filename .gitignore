@@ -11,3 +11,6 @@ data/
 *.age
 *.key
 *.log
+connect/*.exe
+connect/*.dmg
+connect/Printman-Connect

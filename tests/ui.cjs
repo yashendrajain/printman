@@ -6,14 +6,49 @@ async function test(n,script){
  const doc=new JSDOM(read(n+'.html'),{pretendToBeVisual:true,url:'https://test.local/',runScripts:'outside-only'});
  const w=doc.window;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
- w.HTMLDialogElement.prototype.close=function(){this.open=false;this.remove()};
- w.Response=Response;w.AbortSignal=AbortSignal;w.scrollTo=()=>{};w.matchMedia=()=>({matches:true});
+ w.HTMLDialogElement.prototype.close=function(){this.open=false;this.remove();this.dispatchEvent(new w.Event('close'))};
+ w.Response=Response;w.AbortController=AbortController;w.AbortSignal=AbortSignal;w.scrollTo=()=>{};w.matchMedia=()=>({matches:true});
  w.fetch=async u=>Response.json(u.endsWith('/settings')?shop:u.endsWith('/me')?{shop}:{shop,stats:{},orders:[],expenses:[],customers:[],role:'owner'});
- const code=read('ui.js')+'\n'+(n==='index'?read('customer.js'):read('counter.js'))+'\n'+read(n+'.js');
+ const code=read('ui.js')+'\n'+(n==='index'?read('customer.js')+'\n'+read('photo.js'):read('counter.js'))+'\n'+read(n+'.js');
  await w.eval(code+'\n;(async()=>{await new Promise(r=>setTimeout(r,20));'+script+'})()');
  doc.window.close();
 }
 (async()=>{
+await test('index',`
+const tick=()=>new Promise(r=>setTimeout(r,20));
+HTMLCanvasElement.prototype.getContext=function(){return new Proxy({canvas:this,getImageData:()=>({data:new Uint8ClampedArray(this.width*this.height*4)}),createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)})},{get:(o,k)=>o[k]||(()=>{})})};
+HTMLCanvasElement.prototype.toDataURL=()=> 'data:image/jpeg;base64,';
+HTMLCanvasElement.prototype.toBlob=cb=>cb({arrayBuffer:async()=>new ArrayBuffer(10)});
+window.PDFLib={PDFDocument:{create:async()=>({addPage:()=>({drawImage(){},drawRectangle(){}}),catalog:{getOrCreateViewerPreferences:()=>({setPrintScaling(){}})},embedJpg:async()=>({}),save:async()=>new Uint8Array(8)})},PrintScaling:{None:'None'},rgb:()=>0};
+window.createImageBitmap=async()=>({width:220,height:150,close(){}});
+let uploads=0;
+window.fetch=async(u,o)=>{
+ if(u==='/api/upload-url')return Response.json({id:'demo',url:'/storage'});
+ if(u==='/storage'&&o.body.type==='application/pdf'){uploads++;return Response.json({})}
+ if(u==='/api/verify')return Response.json({token:'verified',pages:1,expiresAt:Date.now()+900000});
+ throw Error('Unexpected request');
+};
+async function pick(i){
+ const input=document.querySelectorAll('.pt-slots input')[i];
+ Object.defineProperty(input,'files',{value:[{type:'image/jpeg',size:1024}]});
+ input.onchange();await tick();
+ const crop=[...document.querySelectorAll('.pt-modal')].at(-1);
+ if(!crop.querySelector('.pt-area'))throw Error('No editor');
+ crop.querySelectorAll('.pt-tools button')[1].click();
+ crop.querySelectorAll('.pt-tools button')[0].click();
+ crop.querySelector('.pt-tools .pri').click();await tick();
+}
+document.querySelector('.pt-id button').click();await pick(0);
+if(!document.querySelector('.pt-add').disabled||uploads)throw Error('ID front uploaded alone');
+await pick(1);await document.querySelector('.pt-add').onclick();
+if(uploads!==1||items[0].layout!=='card'||items[0].pages!==1)throw Error('ID upload '+uploads+' '+items.length+' '+msg+' '+document.querySelector('.pt-error')?.textContent);
+PhotoTools.builder('passport');const count=document.querySelector('.pt-row select');
+count.value='12';count.onchange();await pick(0);
+await document.querySelector('.pt-add').onclick();
+if(uploads!==2||items.length!==2||items[1].name!=='Passport 12 photos.pdf'||total()!==53)throw Error('Incorrect sheet billing');
+console.log('ID and passport flows OK');
+`)
+
 await test('index',`
 const choose=document.querySelector('select');choose.value='gu';choose.onchange();
 if(!document.body.textContent.includes('ફાઇલ અપલોડ કરો')||!document.querySelector('.pm-address').href.includes('Block'))throw Error('Language or address');
@@ -68,6 +103,9 @@ await test('admin',`
 if(document.querySelector('textarea').value!=='Block 12')throw Error('Address');
 stage='dashboard';tab='Settings';await loadDashboard();
 if(document.querySelector('textarea').value!=='Block 12')throw Error('Settings');
+if(!document.body.textContent.includes('Pair computer'))throw Error('Missing pairing panel');
+window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true}));
+if(document.querySelector('.pm-key,dialog[open]'))throw Error('Shortcut still present');
 const address=document.querySelector('textarea');address.value='Shop 8, Market';address.oninput();
 const realFetch=window.fetch;
 let updates=0;
@@ -92,5 +130,20 @@ document.querySelector('dialog').close();
 window.fetch=async()=>{throw Error('No connection')};await optimistic(D.orders[0],'Printing');
 if(D.orders[0].status!=='New'||!first.isConnected||document.querySelector('.ord-card[aria-busy]'))throw Error('Order rollback');
 if(document.body.textContent.includes('Token board'))throw Error('Board still present');
+D.device={enabled:true};D.orders[0].review=false;D.orders[0].utr=null;
+collect(D.orders[0]);const box=document.querySelector('dialog input[type=checkbox]');
+if(!box.disabled||box.checked)throw Error('Cash deletes before printing');
+document.querySelector('dialog').close();
+D.orders[0].auto_state='queued';D.orders[0].paid=true;refreshRows();
+if(!document.body.textContent.includes('Switch to manual')||document.querySelector('[data-order="43"]').textContent.includes('Complete'))throw Error('Wrong queue controls');
+const now=Date.now();
+const trial={kind:'trial',id:'demo',firstOpen:new Date(now).toISOString(),serverTime:now,until:new Date(now+600000).toISOString()};
+setMembership(trial,true);
+if(document.querySelectorAll('.pm-offer').length!==3||!document.querySelector('.pm-offer.best').textContent.includes('6,000'))throw Error('Plans');
+document.querySelector('.pm-plans').close();
+setMembership({...trial,id:'demo2',serverTime:now+300001},true);
+await new Promise(r=>setTimeout(r,25));
+if(!document.querySelector('.pm-plans')?.textContent.includes('trial version'))throw Error('Trial reminder');
+setMembership({kind:'paid'});
 console.log('admin OK');`)
 })().catch(e=>{console.error(e);process.exit(1)})

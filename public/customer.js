@@ -1,4 +1,30 @@
 const labels={
+ 'Aadhaar & PAN':['आधार और पैन','આધાર અને પાન'],
+ 'Aadhaar':['आधार','આધાર'],
+ 'PAN':['पैन','પાન'],
+ 'Front and back on one A4 page':['आगे और पीछे की फ़ोटो एक A4 पेज पर','આગળ અને પાછળના ફોટા એક A4 પાના પર'],
+ '1–25 photos per A4 sheet':['एक A4 पेज पर 1–25 फ़ोटो','એક A4 પાના પર 1–25 ફોટા'],
+ 'Auto crop':['ऑटो क्रॉप','ઓટો ક્રોપ'],
+ 'Manual':['मैन्युअल','મેન્યુઅલ'],
+ 'Rotate 90°':['90° घुमाएँ','90° ફેરવો'],
+ 'Apply crop':['क्रॉप करें','ક્રોપ કરો'],
+ 'Use full photo':['पूरी फ़ोटो रखें','આખો ફોટો રાખો'],
+ 'Front':['सामने','આગળ'],
+ 'Back':['पीछे','પાછળ'],
+ 'Photo':['फ़ोटो','ફોટો'],
+ 'Replace':['बदलें','બદલો'],
+ 'Adjust crop':['क्रॉप बदलें','ક્રોપ બદલો'],
+ 'Number of sheets':['शीट की संख्या','શીટની સંખ્યા'],
+ 'Photos per sheet':['एक शीट पर फ़ोटो','શીટ દીઠ ફોટા'],
+ 'Add A4 sheet':['A4 शीट जोड़ें','A4 શીટ ઉમેરો'],
+ 'Preparing photo…':['फ़ोटो तैयार हो रही है…','ફોટો તૈયાર થઈ રહ્યો છે…'],
+ 'Choose how many copies of one photo to print on A4.':['एक A4 पेज पर कितनी फ़ोटो चाहिए, चुनें।','એક A4 પાના પર કેટલા ફોટા જોઈએ તે પસંદ કરો.'],
+ 'Add both sides in landscape orientation. Check the corners before printing.':['दोनों तरफ़ की फ़ोटो आड़ी रखें। चारों कोने जाँचें।','બંને બાજુના ફોટા આડા રાખો. ચારેય ખૂણા તપાસો.'],
+ 'Only the finished page uploads. Print at 100% for exact size.':['सिर्फ़ तैयार पेज अपलोड होगा। सही आकार के लिए 100% पर प्रिंट करें।','ફક્ત તૈયાર પાનું અપલોડ થશે. સાચા માપ માટે 100% પર પ્રિન્ટ કરો.'],
+ 'Drag the frame over the face. Leave space above the head.':['फ़्रेम को चेहरे पर खिसकाएँ। सिर के ऊपर जगह छोड़ें।','ફ્રેમ ચહેરા પર ખસેડો. માથા ઉપર થોડી જગ્યા રાખો.'],
+ 'Drag the four corners to the card edges. Keep the text upright.':['चारों कोने कार्ड के किनारों तक खींचें। लिखावट सीधी रखें।','ચારેય ખૂણા કાર્ડની ધાર સુધી ખેંચો. લખાણ સીધું રાખો.'],
+ 'Drag the corners to crop or move the selection.':['क्रॉप करने के लिए कोने खींचें या फ़्रेम खिसकाएँ।','ક્રોપ કરવા ખૂણા ખેંચો અથવા ફ્રેમ ખસેડો.'],
+ 'A4 · Portrait · One side · Print at 100%':['A4 · सीधा · एक तरफ़ · 100% पर प्रिंट करें','A4 · ઊભું · એક બાજુ · 100% પર પ્રિન્ટ કરો'],
  'Upload Photo':['फ़ोटो अपलोड करें','ફોટો અપલોડ કરો'],
  'Upload Card':['कार्ड अपलोड करें','કાર્ડ અપલોડ કરો'],
  'PVC cards':['पीवीसी कार्ड','પીવીસી કાર્ડ'],
@@ -91,14 +117,6 @@ function orderHeaders(body){
   if(lastPayload!==payload){requestId=crypto.randomUUID();lastPayload=payload}
   return {'Idempotency-Key':requestId};
 }
-function quick(){
-  if(!ready||sending||location.hash||!$('load').hidden)return;
-  commands({...(S.services?.docs!==false?{'Upload files':()=>$('pick').click()}:{}),
-    ...(S.services?.photos!==false?{'Upload photos':()=>$('pickPhoto').click()}:{}),
-    'Shop and language':()=>{view='home';draw()},...(items.length?{'Edit files':()=>{view='edit';draw()},Checkout:()=>{view='pay';draw()}}:{})});
-}
-
-
 function draw(pop=false){
   if(location.hash)return;
   document.documentElement.lang=lang;

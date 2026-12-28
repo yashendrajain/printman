@@ -33,6 +33,10 @@ function collect(o){
   method.value=o.utr?'upi':'cash';method.onchange();
   const label=el('label',null,d),complete=el('input',null,label);
   complete.type='checkbox';complete.checked=!o.review||!!o.manual;complete.disabled=o.manual;
+  if(D.device?.enabled&&o.status==='New'&&!o.manual){
+    complete.checked=false;complete.disabled=true;label.hidden=true;
+    el('p','Payment confirmation will queue this order for automatic printing.',d,'co-note');
+  }
   label.append(' Mark order complete and remove print files');
   if(o.review){method.disabled=true;ref.readOnly=true}
   const error=el('p','',d,'err');
