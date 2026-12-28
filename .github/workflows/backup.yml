@@ -20,7 +20,7 @@ jobs:
           set -euo pipefail
           test -n "$PGDATABASE" && test -n "$RECIPIENT"
           docker run --rm -e PGDATABASE -e PGSSLMODE=require postgres:18-alpine pg_dump -Fc --no-owner --no-acl -t public.shops -t public.shop_users -t public.orders -t public.customers -t public.expenses -t public.password_resets | age -r "$RECIPIENT" -o printman.dump.age
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: encrypted-printman-${{ github.run_id }}
           path: printman.dump.age
